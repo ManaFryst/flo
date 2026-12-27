@@ -1,0 +1,144 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
+import { Agent } from './agent.ts'
+import { Capabilities } from './capabilities.ts'
+import { Files, Journal, check, PublicError } from './persistence.ts'
+import { destinationFetch } from './network.ts'
+import { describe, normalizeUrl, openAI, payload } from '../src/provider.ts'
+import type { Generation, InputMessage, Model } from '../src/domain.ts'
+import type { Decision } from '../src/agentTypes.ts'
+
+type RequestData = {
+  providerId: string; thread: string
+  id: string; url: string; key: string; provider: string; model: Model; mode: string
+  generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; runId?: string}[]
+  approval: string; decision: Decision
+}
+
+async function body(req: IncomingMessage) {
+  check(req.headers['content-type'] === 'application/json')
+  const chunks = []
+  let bytes = 0
+  for await (const chunk of req) {
+    bytes += chunk.length
+    check(bytes <= 4_000_000, 'Request too large.')
+    chunks.push(chunk)
+  }
+  const data = JSON.parse(Buffer.concat(chunks).toString())
+  check(data && typeof data === 'object' && !Array.isArray(data))
+  return data
+}
+
+function target(data: RequestData) {
+  try {
+    const url = normalizeUrl(data.url)
+    check(typeof data.key === 'string')
+    return { url, key: data.key, fetcher: destinationFetch(url) }
+  } catch { throw new PublicError('Invalid provider address. Use private HTTP or HTTPS.') }
+}
+
+export class Service {
+  capabilities: Capabilities
+  journal: Journal
+  current?: Agent
+  changing = false
+  constructor(files = new Files()) {
+    this.capabilities = new Capabilities(files)
+    this.journal = new Journal(files)
+  }
+  async close() {
+    this.current?.cancel()
+    await this.capabilities.close()
+  }
+  async handle(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    const host = `127.0.0.1:${req.socket.localPort}`
+    const origin = req.headers.origin
+    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== host ||
+      req.headers['sec-fetch-site'] !== 'same-origin' || req.headers['x-flo'] !== '1' ||
+      (origin !== undefined || req.method !== 'GET') && origin !== `http://${host}`) {
+      res.writeHead(403).end()
+      return
+    }
+    const reply = (value: unknown) => res.end(JSON.stringify(value))
+    try {
+      if (req.method === 'GET' && req.url === '/api/capabilities') return reply(this.capabilities.view())
+      check(req.method === 'POST')
+      const data = await body(req)
+      switch (req.url) {
+        case '/api/capabilities':
+          check(!this.changing, 'Another configuration change is in progress.')
+          check(!this.current || !['save','remove','connect','test','reconnect'].includes(data.action),
+            'Wait for the active run to finish or stop it before changing server connections.')
+          this.changing = true
+          try { await this.capabilities.change(data) } finally { this.changing = false }
+          return reply(this.capabilities.view())
+        case '/api/discover': {
+          const dest = target(data)
+          try {
+            const models = await openAI.discover({ ...dest, signal: AbortSignal.timeout(12000) })
+            check(!dest.key || !JSON.stringify(models).includes(dest.key))
+            return reply(models)
+          }
+          catch (error) { throw new PublicError(describe(error)) }
+        }
+        case '/api/stop':
+        case '/api/decision':
+          check(this.current && this.current.run.id === data.id, 'Run is no longer active.')
+          if (req.url === '/api/stop') this.current.cancel()
+          else this.current.decide(data.approval, data.decision)
+          return reply({})
+        case '/api/run': return await this.start(data, res)
+        default: res.writeHead(404).end()
+      }
+    } catch (error) {
+      if (res.headersSent) return res.destroy()
+      res.statusCode = 400
+      reply({ error: error instanceof PublicError ? error.message : 'Local service request failed.' })
+    }
+  }
+  private async start(data: RequestData, res: ServerResponse) {
+    check(!this.current && !this.changing, 'Another run or configuration change is active. Wait for completion.')
+    const { id, provider, prompt, generation, model, mode } = data
+    check(typeof id === 'string' && /^[\da-f-]{36}$/.test(id) && !this.journal.find(id), 'Invalid or previously used run ID.')
+    check(typeof provider === 'string' && typeof prompt === 'string' && typeof model?.id === 'string' &&
+      typeof generation?.stream === 'boolean' && ['auto','disabled','enabled'].includes(mode))
+    check(Object.keys(generation).every(k => ['stream','temperature','top_p','max_tokens','frequency_penalty','presence_penalty'].includes(k)))
+    const dest = target(data)
+    check(typeof data.providerId === 'string' && typeof data.thread === 'string')
+    const scope = createHash('sha256').update(JSON.stringify([data.providerId, dest.url, model.id, data.thread])).digest('hex')
+    const allowed = mode !== 'disabled' && (mode === 'enabled' || !model.supported || model.supported.includes('tools'))
+    const choice = model.supported?.includes('tool_choice') ? 'auto' : undefined
+    const history: InputMessage[] = []
+    for (const { role, content, runId } of data.history) {
+      check((role === 'assistant' || role === 'user') && typeof content === 'string')
+      const record = allowed && role === 'assistant' && runId && this.journal.find(runId)
+      if (record && record.scope === scope && this.capabilities.registry.available().length) {
+        history.push(...record.exchanges)
+      }
+      if (content) history.push({role, content})
+    }
+    check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
+    res.setHeader('Content-Type', 'application/x-ndjson')
+    const agent = this.current = new Agent({
+      id, provider, model: model.id, history, prompt, useTools: allowed,
+      registry: this.capabilities.registry, limits: this.capabilities.state.limits,
+      secrets: [dest.key, ...this.capabilities.secrets()].filter(Boolean),
+      infer: (messages, tools, signal, update) => openAI.complete({
+        ...dest, messages, tools, generation, signal, model, toolChoice: choice,
+      }, update),
+      represent: (messages, tools) => payload(model, messages, generation, tools, choice),
+      describe, checkpoint: record => this.journal.put({...record, scope}),
+      emit: event => {
+        if (!res.destroyed) {
+          res.write(JSON.stringify(event) + '\n')
+          if (res.writableLength > 8_000_000) agent.cancel()
+        }
+      },
+    })
+    res.on('close', () => { if (!res.writableEnded) agent.cancel() })
+    try { await agent.start(); res.end() }
+    finally { this.current = undefined }
+  }
+}

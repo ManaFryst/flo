@@ -1,0 +1,59 @@
+import type { Run } from './agentTypes'
+
+export type View = 'chat' | 'settings' | 'prompt' | 'capabilities'
+export type ToolCall = {id:string;type:'function';function:{name:string;arguments:string}}
+export type Definition = {type:'function';function:{name:string;description:string;parameters:Record<string,unknown>}}
+export type Usage = {input?:number;output?:number;reasoning?:number}
+export type ToolMode = 'auto' | 'enabled' | 'disabled'
+export type Model = { id: string; supported?: string[] }
+export type Provider = {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  model: string
+  models: Model[]
+  toolModes?: Record<string, ToolMode>
+}
+export type Parameter = 'temperature' | 'top_p' | 'max_tokens' | 'frequency_penalty' | 'presence_penalty'
+export type Generation = Partial<Record<Parameter, number>> & { stream: boolean }
+export type Prompt = { enabled: boolean; text: string }
+export const defaultPrompt: Prompt = { enabled: true, text: 'You are a helpful assistant.' }
+export type Settings = {
+  providers: Provider[]
+  selected: string
+  generation: Generation
+  prompt: Prompt
+}
+export const defaults: Settings = {
+  providers: [], selected: '', generation: { stream: true }, prompt: defaultPrompt,
+}
+export type Message = { id: string; content: string } & (
+  | { role: 'user' }
+  | {
+    role: 'assistant'
+    providerId: string
+    providerName: string
+    model: string
+    raw: string
+    reasoning: string
+    status: 'pending' | 'thinking' | 'writing' | 'complete' | 'error' | 'stopped'
+    error?: string
+    run?: Run
+  }
+)
+export type Thread = { id: string; messages: Message[] }
+export type Archive = { current: string; threads: Thread[] }
+export const emptyThread = (): Thread => ({ id: crypto.randomUUID(), messages: [] })
+export function selectedProvider(s: Settings) {
+  return s.providers.find(p => p.id === s.selected && p.enabled) ?? s.providers.find(p => p.enabled)
+}
+export type InputMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; tool_calls?: ToolCall[]; tool_call_id?: string }
+export function context(messages: Message[], prompt: Prompt): InputMessage[] {
+  const result: InputMessage[] = []
+  if (prompt.enabled && prompt.text.trim()) result.push({ role: 'system', content: prompt.text })
+  for (const m of messages) {
+    if (m.content) result.push({ role: m.role, content: m.content })
+  }
+  return result
+}

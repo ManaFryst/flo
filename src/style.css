@@ -1,0 +1,206 @@
+* { box-sizing: border-box }
+body {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  overflow: hidden;
+  margin: 0;
+  background: #1a1a1a;
+  color: white;
+  font-family: 'Space Mono', monospace;
+  font-weight: 700;
+  -webkit-font-smoothing: antialiased;
+}
+#root { display: grid; place-items: center; height: 100% }
+.full, .frame {
+  width: 100%;
+  height: 100%;
+  container-type: size;
+  overflow: hidden;
+}
+.frame {
+  width: min(100%, 1000px, 153.846dvh);
+  height: auto;
+  aspect-ratio: 100 / 65;
+  border-radius: 7px;
+}
+.chrome {
+  background: black;
+  height: 2.5cqw;
+  display: flex;
+  gap: .7cqw;
+  padding-left: .9cqw;
+  align-items: center;
+}
+.chrome b { background: #1c1c1c; width: .7cqw; aspect-ratio: 1; border-radius: 50% }
+main {
+  --unit: min(1cqw, 1.6cqh);
+  --pad: calc(2.7 * var(--unit));
+  --left: max(var(--pad), env(safe-area-inset-left));
+  --right: max(var(--pad), env(safe-area-inset-right));
+  --top: env(safe-area-inset-top);
+  --bottom: env(safe-area-inset-bottom);
+  --small: calc(1.11 * var(--unit));
+  --large: calc(3.48 * var(--unit));
+  --message: calc(1.67 * var(--unit));
+  text-rendering: geometricPrecision;
+  font-size: var(--small);
+  line-height: 1.5;
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: #111;
+}
+.frame main { height: calc(100% - 2.5cqw); --unit: 1cqw }
+button, textarea {
+  text-rendering: inherit;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: none;
+  border-radius: 0;
+  padding: 0;
+}
+button { cursor: pointer; white-space: nowrap; padding: 1em 0 }
+button:disabled { cursor: default }
+button span, nav span, h1 span { display: block; width: max-content }
+button:enabled:hover, button.hover { text-decoration: underline; text-underline-offset: .55em }
+:is(header button, .chat, form button)::after { content: ''; position: absolute; inset: 0 -1em }
+button:focus-visible { outline: 1px solid white; outline-offset: .3em }
+header { position: relative; z-index: 3 }
+header > *, .chat, nav, .arrow { position: absolute }
+header strong { left: var(--left); top: calc(var(--top) + 1.35em); font-size: 1.25em }
+.mouth { position: relative }
+.mouth:not([data-frame="4"]) { color: transparent }
+.mouth:not([data-frame="4"])::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: .24em;
+  transform: translateX(-50%);
+  width: .16em;
+  height: .22em;
+  background: white;
+  border-radius: 50%;
+}
+.mouth[data-frame="1"]::after {
+  box-sizing: border-box;
+  width: .27em;
+  height: .34em;
+  background: transparent;
+  border: .09em solid white;
+}
+.mouth[data-frame="2"]::after { width: .26em; height: .14em }
+.mouth[data-frame="3"]::after { width: .36em; height: .13em; border-radius: .04em }
+header button { right: var(--right); top: calc(var(--top) + 1.08em) }
+header button:disabled { pointer-events: none }
+.arrow { left: 34.7%; top: calc(var(--top) + 1.65em); color: #999 }
+.down { top: auto; bottom: calc(var(--bottom) + 1.76em) }
+.chat { right: var(--right); bottom: calc(var(--bottom) + .72em) }
+nav { left: var(--left); bottom: calc(var(--bottom) + 1.72em); line-height: 1.89 }
+.intro {
+  position: absolute;
+  top: 34.6%;
+  left: calc(var(--left) + .1 * var(--unit));
+  right: var(--right);
+  font-size: var(--large);
+}
+.intro h1 {
+  font-size: inherit;
+  margin: 0;
+  line-height: 1;
+  display: grid;
+  grid-template-columns: 15ch auto;
+}
+.intro h1 span:first-child { grid-column: 1 / -1 }
+.intro p {
+  margin: .51em 0 0 15ch;
+  line-height: .5em;
+}
+.intro p span {
+  display: block;
+  font: 400 .324em/1.54 'Work Sans', sans-serif;
+  white-space: pre;
+}
+.intro i, .row i { visibility: hidden; font-style: normal }
+.conversation {
+  position: absolute;
+  inset: calc(var(--top) + 5.5em) 0 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.log {
+  pointer-events: auto;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 0 var(--right) .73em calc(var(--left) - .1 * var(--unit));
+  font-size: var(--message);
+  line-height: 1.66;
+  font-weight: 400;
+  overflow-anchor: none;
+}
+.messages { overflow-wrap: anywhere; white-space: pre-wrap }
+.row { display: grid }
+.row > div { min-height: 0 }
+.gap::before { content: ''; display: block; height: 1lh }
+.user { text-align: right; color: #aaa }
+a { color: #955cff; text-decoration: none }
+a:hover { text-decoration: underline }
+form {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 1em;
+  padding: 1em var(--right) calc(1em + var(--bottom)) var(--left);
+  background: black;
+}
+textarea {
+  resize: none;
+  flex: 1;
+  min-width: 0;
+  outline: 0;
+  font: 400 1em/2 'Work Sans', sans-serif;
+  max-height: 26dvh;
+}
+textarea::placeholder, form button:disabled { color: #aaa; opacity: 1 }
+form button { position: relative; padding: 0; line-height: 2 }
+form button::after { inset: -1em }
+.pointer { position: absolute; width: 1.2cqw; z-index: 4 }
+
+@container (width < 980px) or (height < 610px) {
+  .full main {
+    --unit: max(10px, 1cqw);
+    --small: 13px;
+    --large: min(5.7cqw, 7cqh);
+    --message: 16px;
+  }
+}
+@container (width < 650px) {
+  .full main {
+    --pad: 5.6cqw;
+    --large: min(9.3cqw, 6.2cqh);
+  }
+  .full .intro { top: 30% }
+  .full .intro h1 { display: block; line-height: 1.12 }
+  .full .better { margin-left: 4ch }
+  .full .intro p {
+    margin: calc(.8 * var(--large)) 0 0 calc(1.5 * var(--large));
+    font-size: 13px;
+    line-height: 20px;
+    text-wrap: balance;
+  }
+  .full .intro p span { display: inline; font-size: inherit; white-space: normal }
+  .full .arrow { left: 49% }
+  .full nav { line-height: 2 }
+  .full textarea { font-size: 16px; line-height: 26px }
+  .full .log { line-height: 1.5 }
+}
+@container (height < 480px) {
+  .full .intro { top: 23% }
+  .full main { --large: min(6.2cqw, 6.5cqh); --small: 11px }
+  .full .intro p { margin-top: .4em }
+  .full .intro p span { font-size: 11px }
+}

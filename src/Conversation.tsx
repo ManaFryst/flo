@@ -1,0 +1,144 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { greeting, hello, installation, type Turn } from './chat'
+import { barProgress, clamp, mask, sample } from './motion'
+import { Entries } from './Entries'
+import type { Live } from './ChatControls'
+
+function Content({ text }: { text: string }) {
+  if (!installation.startsWith(text)) return text
+  const slack = installation.indexOf('slack')
+  const telegram = installation.indexOf('telegram')
+  return <>
+    {text.slice(0, slack)}
+    {text.length > slack && <a href="https://slack.com/" target="_blank" rel="noreferrer">
+      {text.slice(slack, slack + 'slack ↗'.length)}
+    </a>}
+    {text.slice(slack + 'slack ↗'.length, telegram)}
+    {text.length > telegram && <a href="https://telegram.org/" target="_blank" rel="noreferrer">
+      {text.slice(telegram)}
+    </a>}
+  </>
+}
+
+type LineProps = {
+  text: string
+  count: number
+  remaining: number
+  progress?: number
+  user?: boolean
+  gap?: boolean
+}
+
+function Line({ text, count, remaining, progress = 1, user, gap }: LineProps) {
+  const length = Math.min(text.length, Math.max(0, Math.round(count)))
+  const shown = Math.round(length * remaining)
+  return <div className="row" style={{ gridTemplateRows: `${progress}fr` }}>
+    <div className={`${user ? 'user' : ''} ${gap ? 'gap' : ''}`}
+      style={{ opacity: user ? clamp((progress - .55) * 2.5) : 1 }}>
+      {user ? text.slice(0, shown) : <Content text={text.slice(0, shown)}/>}
+      <i>{text.slice(shown, length)}</i>
+    </div>
+  </div>
+}
+
+type Props = {
+  p: number
+  age: number
+  turns: Turn[]
+  draft: string
+  change: (value: string) => void
+  send: () => void
+  input: RefObject<HTMLTextAreaElement | null>
+  reduced: boolean
+  disabled: boolean
+  live?: Live
+}
+
+export function Conversation({ p, age, turns, draft, change, send, input, reduced, disabled, live }: Props) {
+  const log = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const chat = live?.chat
+  const bar = barProgress(p, disabled)
+  const remaining = clamp((p - 3) / 8)
+  const time = reduced || turns.length || chat?.current.messages.length ? 100 : age
+  const lastAge = age - (turns.at(-1)?.sent ?? 0)
+  const busy = chat?.busy ?? (!reduced && turns.length > 0 && lastAge < 34)
+  function submit() {
+    if (busy || disabled || !draft.trim()) return
+    if (live && !chat?.provider?.model) return live.configure()
+    send()
+  }
+
+  useLayoutEffect(() => {
+    const field = input.current!
+    field.style.height = 'auto'
+    field.style.height = `${field.scrollHeight}px`
+  }, [draft, input])
+
+  useLayoutEffect(() => {
+    const el = log.current!
+    follow.current = true
+    el.scrollTop = el.scrollHeight
+    const observer = new ResizeObserver(() => {
+      if (follow.current && el.scrollHeight > el.clientHeight && el.firstElementChild!.clientHeight >= el.clientHeight) {
+        el.scrollTop = el.scrollHeight
+      }
+    })
+    observer.observe(el)
+    observer.observe(el.firstElementChild!)
+    return () => observer.disconnect()
+  }, [chat?.current.id])
+
+  useLayoutEffect(() => {
+    const el = log.current!
+    // Use the layout height, excluding text still rising behind the composer.
+    if (follow.current && p === 12 && (lastAge < 36 || age < 43)) {
+      const padding = parseFloat(getComputedStyle(el).paddingBottom)
+      el.scrollTop = el.firstElementChild!.clientHeight + padding - el.clientHeight
+    }
+  }, [age, lastAge, p])
+
+  return <section className="conversation" inert={disabled}
+    style={{ transform: `translateY(${(1 - bar) * 4}em)` }}>
+    <div className="log" ref={log} role="log" aria-label="Conversation" aria-busy={busy}
+      onScroll={e => {
+        const el = e.currentTarget
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48
+      }}>
+      <div className="messages">
+        <Line text={hello} count={sample(time - 16,[0,1,3,5,6])} remaining={remaining}/>
+        <Line text={greeting} count={sample(time - 29,[0,1,3,6,11,14,18,21,30,33,36,38,40])}
+          remaining={remaining} progress={clamp((time - 29) / 4)}/>
+        {live && <div style={p < 12 ? { clipPath: `inset(0 ${(1 - remaining) * 100}% 0 0)` } : undefined}>
+          <Entries {...live}/>
+        </div>}
+        {turns.map(({ text, answer, sent }, index) => {
+          const t = reduced ? 40 : age - sent
+          return <div key={index}>
+            <Line user gap text={text} count={text.length} remaining={remaining}
+              progress={sample(t,[0,.035,.11,.23,.36,.66,.79,.9,.97,1])}/>
+            {t >= 17 && <Line gap text={answer} remaining={remaining}
+              progress={sample(t - 17,[0,.07,.18,.45,.58,.7,.82,.91,1])}
+              count={sample(t - 21,[0,1,3,5,12,15,20,24,28,36,40,42,44]) / 44 * answer.length}/>}
+          </div>
+        })}
+      </div>
+    </div>
+    {chat?.editing && <div className="editing">Editing replaces later messages. <button onClick={() => chat.startEdit()}>Cancel</button></div>}
+    <form onSubmit={event => { event.preventDefault(); submit() }}>
+      <textarea rows={1} ref={input} value={draft} placeholder="Message" aria-label="Message"
+        style={p < 10 ? { clipPath: `inset(0 calc(100% - ${sample(p,[0,0,0,1,2,3,4,5,6,7,8]) * .6}em) 0 0)` } : undefined}
+        onChange={e => change(e.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            submit()
+          }
+        }}/>
+      {chat?.busy ? <button type="button" onClick={chat.stop}>Stop</button> :
+      <button disabled={!draft.trim() || busy} onMouseDown={event => event.preventDefault()}>
+        <span style={mask(p,[6,6,6,5,4,4,3,2,1,0])}>Send ↑</span>
+      </button>}
+    </form>
+  </section>
+}

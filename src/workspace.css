@@ -1,0 +1,187 @@
+nav button { display: block; padding: 0; line-height: inherit }
+nav button:enabled:hover { text-underline-offset: .2em }
+input { font: inherit; color: inherit; background: transparent; border: 0; min-width: 0; accent-color: white; color-scheme: dark }
+input:focus-visible, .sheet textarea:focus-visible { outline: none; border-color: #ccc }
+input:invalid { border-color: #a46eff }
+button:disabled:not(header button) { color: #888 }
+small, .actions, .editing { font-size: var(--small); color: #aaa; font-weight: 400 }
+.warning { position: absolute; bottom: 5em; left: var(--left); background: #111; z-index: 6 }
+.workspace {
+  position: absolute;
+  inset: calc(var(--top) + 6em) var(--right) calc(var(--bottom) + 2em) var(--left);
+}
+.sheet {
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #444 transparent;
+  padding: 3cqh 3px 2em;
+  max-width: 49em;
+  font-size: max(14px, var(--small));
+  margin-left: 14%;
+}
+.sheet h2 { font-size: var(--large); margin: 0 0 1em; line-height: 1.15 }
+.sheet h3 { font-size: 1.2em; margin: 0 0 .65em }
+.sheet section + section { margin-top: 2.6em }
+.sheet small { display: block; margin: .45em 0; font-size: .91em }
+.provider, .sheet label, .picker label {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  justify-content: space-between;
+  padding: .65em 0;
+  border-bottom: 1px solid #292929;
+  overflow-wrap: anywhere;
+}
+.provider > div { flex: 1 }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.sheet input:not([type=checkbox]), .picker input {
+  width: 64%;
+  padding: .35em 0;
+  font-weight: 400;
+  border-bottom: 1px solid transparent;
+}
+.sheet label:focus-within, .picker label:focus-within { border-color: #888 }
+.sheet input[type=number]:invalid { border-color: #a46eff }
+.sheet .generation input[type=number] { width: 9em; text-align: right }
+.sheet input[type=checkbox] { width: 1em; height: 1em; cursor: pointer }
+.sheet .tools { margin: 1.2em 0 }
+.sheet .tools label { padding: 0; border: none; gap: .4em }
+.sheet button { padding: .6em 0 }
+.sheet.prompt textarea {
+  display: block;
+  width: 100%;
+  height: 40cqh;
+  max-height: none;
+  padding: 1.2em 0;
+  font: 400 var(--message)/1.6 'Space Mono', monospace;
+  border-block: 1px solid #333;
+}
+.tools, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4em 1.5em }
+.tools button, .actions button, .picker button, .editing button, .markdown button {
+  font-size: var(--small);
+  font-weight: 700;
+  padding: .45em 0;
+  line-height: 1.6;
+  text-underline-offset: .25em;
+}
+.sheet .tools button { font-size: inherit }
+.chat-controls {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--top) + 1.45em);
+  left: calc(var(--left) + 6em);
+  right: calc(var(--right) + 8em);
+  pointer-events: none;
+  color: #aaa;
+}
+.chat-controls button, .picker { pointer-events: auto }
+.chat-controls .tools { flex-wrap: nowrap }
+.chat-controls button:first-child, .picker button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.chat-controls button:hover, button[aria-pressed=true], .actions button:hover { color: white }
+.picker {
+  max-width: 38em;
+  background: #111;
+  border-block: 1px solid #333;
+  height: auto;
+  max-height: 50cqh;
+  overflow: auto;
+  padding: .65em 0;
+  margin-top: .6em;
+}
+.picker button { display: block }
+.picker label { flex: 1; min-width: 0 }
+.picker input { color: white }
+.ids { padding-left: 1em; max-height: 18cqh; overflow: auto }
+.editing { padding: 0 var(--left); pointer-events: auto }
+.entry { margin-top: 1.25em; white-space: normal; max-width: 77ch }
+.entry.user { margin-left: auto; white-space: pre-wrap }
+.entry.user .actions { justify-content: flex-end }
+.actions { color: #929292; min-height: 1.6em }
+.actions button { font-weight: 400 }
+.thinking { color: #aaa; font-size: .86em; margin-bottom: .6em; white-space: pre-wrap }
+summary { cursor: pointer; padding: .35em 0 }
+.markdown { min-width: 0; overflow-wrap: anywhere; white-space: normal }
+.markdown :is(h1,h2,h3,h4,h5,h6) { line-height: 1.35; margin: 1.1em 0 .5em; font-size: 1.1em }
+.markdown h1 { font-size: 1.42em }
+.markdown h2 { font-size: 1.25em }
+.markdown :is(p,ul,ol,blockquote,pre,hr,.table,.codeblock) { margin: .7em 0 }
+.markdown > :first-child { margin-top: 0 }
+.markdown > :last-child { margin-bottom: 0 }
+.markdown :is(ul,ol) { padding-left: 1.65em }
+.markdown :is(ul,ol) :is(ul,ol) { margin-block: .15em }
+.markdown .task-list-item { list-style: none }
+.markdown blockquote { border-left: 2px solid #555; padding-left: 1em; color: #bbb }
+.markdown hr { border: 0; border-top: 1px solid #393939 }
+.markdown img { display: block; max-width: 100% }
+.markdown strong { font-weight: 700 }
+.markdown code, .codeblock pre { font-family: inherit; font-variant-ligatures: none }
+.markdown :not(pre) > code { font-size: .92em; background: #222; padding-inline: .24em }
+.table, .formula:has(.katex-display) { display: block; overflow-x: auto }
+.markdown table { border-collapse: collapse; font-size: .89em }
+.markdown :is(td,th) { padding: .45em 1em; border: 1px solid #383838 }
+.codeblock { background: #080808; padding: .5em 1em 1em; min-width: 0 }
+.codeblock small { margin-right: auto }
+.codeblock pre {
+  margin: .5em 0 0;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: .86em;
+  line-height: 1.6;
+  color: #ddd;
+  tab-size: 2;
+}
+.hljs-keyword, .hljs-tag, .hljs-selector-tag, .hljs-name { color: #c6b0ea }
+.hljs-string, .hljs-attr, .hljs-literal { color: #bdceca }
+.hljs-comment { color: #929292; font-style: italic }
+.hljs-title, .hljs-number { color: white; font-weight: 700 }
+.preview {
+  width: 94vw;
+  height: 92dvh;
+  max-width: none;
+  max-height: none;
+  background: #111;
+  color: white;
+  border: 1px solid #333;
+  padding: 0 1em 1em;
+  font-size: max(14px, var(--small));
+  white-space: normal;
+}
+.preview[open] { display: flex; flex-direction: column }
+.preview::backdrop { background: #000c }
+.preview > .tools { margin: .7em 0; color: #aaa }
+.preview > .tools button:last-child { margin-left: auto; color: white }
+.output { flex: 1; min-height: 0; overflow: auto; width: 100%; margin: auto }
+.output.narrow { max-width: 390px }
+.output iframe { display: block; width: 100%; height: 100%; border: 0; background: white }
+.data details > :not(summary) { margin-left: 1.5em }
+.data { white-space: pre-wrap; overflow-wrap: anywhere }
+@media (prefers-reduced-motion: no-preference) {
+  .entry { animation: arrive .28s ease-out }
+  @keyframes arrive { from { transform: translateY(1.3em); opacity: 0 } }
+}
+@container (width < 980px) {
+  .sheet { margin-left: 0 }
+  .sheet input, .picker input { font-size: 16px }
+  .chat-controls { left: calc(var(--left) + 4em); right: calc(var(--right) + 6em) }
+  .chat-controls .tools { gap: .8em }
+  .picker { margin-left: -4em; width: calc(100% + 10em) }
+  .sheet h2 { font-size: 26px }
+  .sheet .tools { gap: .45em 1em }
+  .entry { font-size: 15px }
+}
+@container (width < 500px) {
+  .chat-controls { left: var(--left); right: var(--right); top: calc(var(--top) + 4.25em) }
+  .chat-controls .tools > :first-child { margin-right: auto }
+  .picker { margin-left: 0; width: 100% }
+  .conversation:has(.entry), .full .conversation { top: calc(var(--top) + 7.35em) }
+  .sheet fieldset label:has(input:not([type=checkbox])) { display: block }
+  .sheet fieldset input:not([type=checkbox]) { display: block; width: 100% }
+  .preview { padding-inline: .7em }
+  .preview > .tools { gap: .3em 1em }
+}

@@ -1,0 +1,126 @@
+.capabilities {
+  overflow-wrap: anywhere;
+}
+
+.capabilities form {
+  display: block;
+  background: transparent;
+  padding: 0;
+}
+
+.cap-requests {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #111;
+  padding: .1em 0;
+}
+
+.capabilities .cap-server {
+  padding: .75em 0;
+  border-bottom: 1px solid #292929;
+}
+
+.cap-server-title, .cap-tool, .cap-tool-controls {
+  display: flex;
+  align-items: baseline;
+  gap: .35em 1em;
+  justify-content: space-between;
+}
+
+.cap-server-title h4, .cap-server-title small {
+  margin: 0;
+}
+
+.cap-server-title small, .cap-tool-controls {
+  flex-shrink: 0;
+}
+
+.capabilities .cap-error {
+  color: #d5adff;
+}
+
+.capabilities .cap-operations {
+  margin: .45em 0;
+}
+
+.capabilities .cap-operations button:enabled {
+  color: #ccc;
+}
+
+.capabilities .cap-operations button:enabled:hover {
+  color: white;
+}
+
+.capabilities .cap-tool {
+  border-top: 1px solid #292929;
+  padding: .65em 0;
+}
+
+.capabilities .cap-tool label {
+  padding: 0;
+  border: 0;
+  align-items: center;
+  gap: .35em;
+}
+
+.capabilities .cap-tool strong {
+  font-weight: 400;
+}
+
+.sheet select {
+  font: inherit;
+  color: inherit;
+  color-scheme: dark;
+  background: #111;
+  border: 1px solid #444;
+  max-width: 100%;
+}
+
+.capabilities label > :is(select, textarea) {
+  width: 64%;
+  min-width: 0;
+}
+
+.capabilities textarea {
+  display: block;
+  min-height: 3em;
+  max-height: 12em;
+  padding: .35em 0;
+  resize: vertical;
+}
+
+.capabilities form .tools button::after {
+  content: none;
+}
+
+.capabilities form .tools button {
+  font-size: inherit;
+}
+
+.capabilities button:enabled:hover {
+  text-underline-offset: .25em;
+}
+
+@container (width < 980px) {
+  .capabilities :is(select, textarea) {
+    font-size: 16px;
+  }
+}
+
+@container (width < 500px) {
+  .capabilities label:has(> :is(select, textarea)) {
+    display: block;
+  }
+
+  .capabilities label > :is(select, textarea) {
+    display: block;
+    width: 100%;
+    margin-top: .3em;
+  }
+
+  .cap-server-title, .cap-tool {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+}

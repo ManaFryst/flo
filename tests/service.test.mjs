@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Files } from '../server/persistence.ts'
+import { Service } from '../server/service.ts'
+import { startMockHttp } from './fixtures/mcp-mock.mjs'
+import { streamingText } from '../server/redact.ts'
+
+test('streaming masks partial known credentials and keeps unrelated numeric flags usable', () => {
+  const secrets = ['fixtureABCfixture','1']
+  assert.equal(streamingText('Output: fixtureABC', secrets), 'Output: ')
+  assert.equal(streamingText('Output: fixtureABCfixture', secrets), 'Output: [redacted]')
+  assert.equal(streamingText('Output: 123', secrets), 'Output: 123')
+})
+
+async function listen(t, handler) {
+  const server = createServer(handler)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  return `http://127.0.0.1:${server.address().port}`
+}
+async function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'flo-service-'))
+  const service = new Service(new Files(dir))
+  t.after(async () => { await service.close(); rmSync(dir, {recursive:true,force:true}) })
+  const origin = await listen(t, (req,res) => service.handle(req,res))
+  const api = (route, data, headers={}) => fetch(`${origin}/api/${route}`, {
+    method: data ? 'POST' : 'GET', body: JSON.stringify(data),
+    headers: { origin, 'sec-fetch-site':'same-origin', 'x-flo':'1', 'content-type':'application/json', ...headers },
+  })
+  return { api, service, dir }
+}
+
+test('same-origin service requires browser metadata; no direct dispatch or unconfirmed launch', async t => {
+  const {api} = await fixture(t)
+  for (const headers of [{origin:'null'}, {origin:'https://example.org'}, {'sec-fetch-site':'cross-site'}, {'x-flo':''}]) {
+    assert.equal((await api('capabilities', {action:'connect'}, headers)).status, 403)
+  }
+  assert.equal((await api('dispatch', {name:'test'})).status, 404)
+  const config = {transport:'stdio',name:'Fixture',enabled:true,timeout:3,command:process.execPath,args:['tests/fixtures/mcp-mock.mjs']}
+  const state = await (await api('capabilities',{action:'save',config})).json()
+  const id = state.servers[0].id
+  for (const action of ['test','connect','reconnect']) {
+    assert.equal((await api('capabilities',{action,id,revision:state.servers[0].revision})).status,400)
+  }
+  const revision = state.servers[0].revision
+  const changed = await api('capabilities',{action:'save',config:{...config,id,revision,args:[...config.args,'stdio']}})
+  assert.equal(changed.status,200)
+  assert.equal((await api('capabilities',{action:'connect',id,revision,confirmLaunch:true})).status,400)
+  assert.equal((await (await api('capabilities')).json()).servers[0].confirmed,false)
+})
+
+test('loopback provider → approved HTTP MCP → native result → answer, protected persistence and invalidation', {timeout:15000}, async t => {
+  const {api, dir} = await fixture(t)
+  const calls = []
+  const mcp = await startMockHttp({observe: event => { if (event.method === 'call') calls.push(event.name) }})
+  t.after(() => mcp.close())
+  const config = {name:'Calc',transport:'http',enabled:true,timeout:4,url:mcp.url,token:'fixture-token'}
+  const change = async data => {
+    const reply = await api('capabilities',data)
+    const text = await reply.text()
+    assert.equal(reply.status,200,text)
+    assert.ok(!text.includes('fixture-token'))
+    return JSON.parse(text).servers[0]
+  }
+  const {id,revision} = await change({action:'save',config})
+  const connected = await change({action:'connect',id,revision})
+  assert.equal(connected.status,'connected')
+  assert.equal(connected.tools.length,5)
+  const requests = []
+  const url = await listen(t, async (req,res) => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    const data = JSON.parse(Buffer.concat(chunks))
+    requests.push(data)
+    const name = data.tools?.find(t => t.function.name.startsWith('mcp_add_')).function.name
+    const first = requests.length === 1
+    const message = first ? {content:'Adding',reasoning_content:'Check',tool_calls:[
+      {id:'add-1',type:'function',function:{name,arguments:'{"a":3,"b":4}'}},
+    ]} : {content:'Seven'}
+    res.setHeader('content-type','application/json')
+    res.end(JSON.stringify({choices:[{message,finish_reason:first?'tool_calls':'stop'}],usage:{prompt_tokens:42}}))
+  })
+  const data = {id:crypto.randomUUID(), provider:'Fixture',providerId:'fixture',thread:'one',url,key:'fake-key-123',model:{id:'mock'},mode:'auto',
+    generation:{stream:false},prompt:'Please help',history:[{role:'user',content:'Add 3 and 4'}]}
+  const response = await api('run',data)
+  let final
+  let buffer = ''
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (buffer + chunk).split('\n')
+    buffer = lines.pop()
+    for (const line of lines) {
+      assert.doesNotMatch(line,/fixture-token|fake-key-123/)
+      final = JSON.parse(line)
+      if (final.run.state !== 'awaiting_approval') continue
+      assert.deepEqual(calls,[])
+      const approval = final.run.steps[0].traces[0].approval
+      const decision = {id:data.id,approval,decision:'always',args:{a:999},url:'http://example.invalid'}
+      assert.equal((await api('decision',{...decision,id:crypto.randomUUID()})).status,400)
+      assert.equal((await api('decision',decision)).status,200)
+      assert.equal((await api('decision',decision)).status,400)
+    }
+  }
+  assert.equal(final.run.state,'completed')
+  assert.equal(final.raw,'Seven')
+  assert.equal(final.run.usage.input,42)
+  assert.deepEqual(calls,['add'])
+  assert.equal(requests[1].messages.at(-2).tool_calls[0].id,'add-1')
+  assert.equal(requests[1].messages.at(-1).tool_call_id,'add-1')
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).content[0].text,'7')
+  assert.equal(statSync(join(dir,'servers.json')).mode & 0o777,0o600)
+  for (const [thread, expected] of [['one',true],['other',false]]) {
+    const follow = await api('run',{...data,id:crypto.randomUUID(),thread,history:[
+      ...data.history,{role:'assistant',runId:data.id,content:'Seven'},{role:'user',content:'Confirm'}]})
+    await follow.text()
+    assert.equal(requests.at(-1).messages.some(m => m.role === 'tool'),expected)
+  }
+  const refreshed = await change({action:'refresh',id})
+  assert.equal(refreshed.tools.find(t=>t.originalName==='add').permission,'allow')
+  const reopened = new Service(new Files(dir))
+  const restored = reopened.capabilities.view().servers[0]
+  assert.equal(restored.status,'disconnected')
+  assert.equal(restored.tools.find(t=>t.originalName==='add').permission,'allow')
+  assert.equal(reopened.journal.find(data.id).run.state,'completed')
+  assert.deepEqual(calls,['add'])
+  await reopened.close()
+  assert.equal((await api('capabilities',{action:'tool',id,revision:connected.revision,toolId:connected.tools[0].id,permission:'allow',enabled:true})).status,400)
+  const edited = await change({action:'save',config:{...config,id,revision:refreshed.revision,token:''}})
+  const reset = await change({action:'connect',id,revision:edited.revision})
+  assert.equal(reset.hasSecrets,false)
+  assert.ok(reset.tools.every(t=>t.permission==='ask'))
+  const chat = await api('run',{...data,id:crypto.randomUUID(),mode:'disabled'})
+  await chat.text()
+  assert.equal(requests.at(-1).tools,undefined)
+  assert.equal(requests.at(-1).messages[0].content,data.prompt)
+})

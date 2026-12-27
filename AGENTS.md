@@ -1,0 +1,28 @@
+# Flo
+
+Flo is a local-first personal AI agent harness. Keep the +_+ face and the existing `personal-chat.v1.` browser keys.
+
+## Operating agreement
+
+- The human owns scope, design and acceptance. Treat ChatGPT briefs delivered by the human as approved unless stated otherwise. Direct human instructions take precedence. v0.2 covers MCP tools and bounded native calls; later roadmap items require another brief.
+- Astra owns implementation and verification. Explain minor reversible departures; escalate consequential decisions. Preserve unrelated edits and obtain explicit approval for destructive operations.
+- Delegate independent work selectively to GPT-6.2 Sol. Give each agent non-overlapping scope, require evidence and verify integration yourself. Report Sol unavailability and any substitute model.
+
+## Commands and checks
+
+- Node 24+, npm, `npm ci` for a clean install. Keep `http://127.0.0.1:5173` stable for browser storage. `npm run dev` (`node server/main.ts --dev`) mounts Vite; `npm start` (`node server/main.ts`) serves dist and the same API. Restart for backend changes. Use an isolated `FLO_DATA_DIR` outside the project for fixtures; never merge conflicting data directories automatically.
+- Baseline substantial work with `npm test` (`node --test tests/*.test.mjs`). Tests import `.ts` directly without Vite or a live model. Focus one case: `node --test --test-name-pattern='fragmented UTF-8' tests/provider.test.mjs`.
+- Add relevant regressions, rerun tests and run `npm run build` (`node node_modules/typescript/bin/tsc --noEmit` then `node node_modules/vite/bin/vite.js build`). Type checking covers `src/` and `server/`. Use erasable TS and explicit `.ts` runtime imports in Node. No lint script is configured.
+- Verify runtime changes end to end. Inspect actual desktop and mobile screenshots for UI changes. Separate mock results from real integration evidence. Do not start models, download weights or change inference configuration without approval.
+
+## Boundaries to preserve
+
+- Current human refinements outrank historical visual references. Keep the thin composer, reactive face and fragmented transitions. `src/motion.ts` uses 40 ms frame units. `src/main.tsx` selects interactive `/` and `/presentation`; `/demo` is scripted and cannot verify inference.
+- `src/useChat.ts` owns threads and consumes NDJSON; Close hides chat, Stop cancels the backend run. `src/provider.ts` normalizes inference including native calls. Keep reasoning, raw responses and Markdown separate. Exclude greetings and reasoning from model context.
+- `server/service.ts` guards same-origin loopback routes and scopes journal history. `agent.ts` owns budgets, single-use approvals and sequential dispatch. Preserve assistant/tool ID pairing, checkpoint before side effects and never replay interrupted actions. `registry.ts` rechecks live identity and grants. `capabilities.ts` owns confirmed MCP configurations; keep `mcp.ts` and `network.ts` transport restrictions.
+- Preserve `storage.ts` separation: history/settings in localStorage, URL-bound keys in sessionStorage. Never expose credentials or private configuration in reports, logs or client env variables.
+- Keep ordinary Markdown HTML-disabled. Generated scripts run only on explicit View inside `Preview.tsx`’s nested sandboxed frames. Preserve opaque origins and network restrictions.
+
+## Handoff
+
+Write for ChatGPT without workspace access: **Task status**, **Implementation** (decisions/files), **Verification** (commands, results, screenshot paths), **Subagent activity** (only if used), **Deviations and limitations**, **Repository state** (branch, commits if created, working tree, changed files, running URL), **Recommendations**. Check Git availability before claiming a branch or clean tree.

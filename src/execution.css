@@ -1,0 +1,120 @@
+.execution-step {
+  margin-bottom: .85em;
+}
+
+.execution-trace {
+  margin: .55em 0;
+  padding: .25em 0 .25em .85em;
+  border-left: 1px solid #444;
+  color: #aaa;
+  font-size: max(12px, var(--small));
+}
+
+.execution-tool {
+  color: #dedede;
+  font-weight: 700;
+}
+
+.execution-error {
+  color: #e2b0b0;
+}
+
+.execution-trace pre,
+.run-inspector pre {
+  margin: .3em 0 .5em;
+  padding: .6em .75em;
+  max-height: 32dvh;
+  overflow: auto;
+  background: #080808;
+  color: #ddd;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-retry-note {
+  display: block;
+  color: #aaa;
+}
+
+.chat-controls > .tools .chat-model {
+  min-width: 0;
+}
+
+.chat-controls > .tools > button:not(.chat-model) {
+  flex: none;
+}
+
+.run-inspector {
+  width: min(44rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: min(84dvh, 44rem);
+  background: #111;
+  color: #eee;
+  border: 1px solid #444;
+  padding: 0 1em 1em;
+  font-size: max(14px, var(--small));
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.run-inspector[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.run-inspector::backdrop {
+  background: #000c;
+}
+
+.run-inspector .run-inspector-heading {
+  justify-content: space-between;
+  padding: .45em 0;
+  border-bottom: 1px solid #333;
+}
+
+.run-inspector .run-inspector-heading button {
+  margin-inline: .3em;
+}
+
+.run-inspector-body {
+  min-height: 0;
+  overflow: auto;
+  padding-top: .5em;
+}
+
+.run-inspector dl {
+  display: grid;
+  grid-template-columns: minmax(0, 10em) minmax(0, 1fr);
+  gap: .25em 1em;
+  margin: .5em 0 1em;
+}
+
+.run-inspector dt {
+  color: #aaa;
+}
+
+.run-inspector dd {
+  margin: 0;
+}
+
+.run-inspector h3 {
+  font-size: inherit;
+  margin: 1em 0 .35em;
+}
+
+.run-inspector p {
+  margin: .35em 0 1em;
+}
+
+.run-inspector pre {
+  max-height: none;
+}
+
+@media (width < 500px) {
+  .run-inspector dl {
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+  }
+}

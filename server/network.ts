@@ -2,6 +2,7 @@ import dns from 'node:dns/promises'
 import type { LookupAddress } from 'node:dns'
 import { BlockList, isIP } from 'node:net'
 import { Agent } from 'undici'
+import { PublicError } from './persistence.ts'
 
 const privateAddresses = new BlockList()
 privateAddresses.addSubnet('10.0.0.0', 8)
@@ -37,6 +38,14 @@ globalIPv6.addSubnet('2000::', 3, 'ipv6')
 const mappedIPv6 = new BlockList()
 mappedIPv6.addSubnet('::ffff:0:0', 96, 'ipv6')
 
+// Special-purpose ranges which the explicitly configured transport may still use.
+const nonPublicAddresses = new BlockList()
+nonPublicAddresses.addSubnet('192.31.196.0', 24)
+nonPublicAddresses.addSubnet('192.52.193.0', 24)
+nonPublicAddresses.addSubnet('192.175.48.0', 24)
+nonPublicAddresses.addSubnet('2620:4f:8000::', 48, 'ipv6')
+nonPublicAddresses.addSubnet('3ffe::', 16, 'ipv6')
+
 const metadataHosts = new Set([
   'metadata.google.internal',
   'metadata.goog',
@@ -57,7 +66,13 @@ function hostnameOf(url: URL): string {
   return url.hostname.replace(/^\[|\]$/g, '')
 }
 
-function parseDestination(input: string, allowQuery: boolean): URL {
+function admitsPublicAddress(address: string, family: number): boolean {
+  const type = family === 4 ? 'ipv4' : 'ipv6'
+  return admitsAddress(address, family, 'https:')
+    && !privateAddresses.check(address, type) && !nonPublicAddresses.check(address, type)
+}
+
+function parseDestination(input: string, allowQuery: boolean, publicOnly = false): URL {
   const invalid = () => new TypeError('Invalid destination URL.')
   const authority = /^https?:\/\/([^/?#]+)/i.exec(input)?.[1]
   if (
@@ -77,7 +92,10 @@ function parseDestination(input: string, allowQuery: boolean): URL {
   const hostname = hostnameOf(url)
   const family = isIP(hostname)
   if (family) {
-    if (!admitsAddress(hostname, family, url.protocol)) {
+    const allowed = publicOnly
+      ? admitsPublicAddress(hostname, family) && (family !== 4 || authority.split(':')[0] === hostname)
+      : admitsAddress(hostname, family, url.protocol)
+    if (!allowed) {
       throw new TypeError('Destination address is not allowed.')
     }
   } else {
@@ -85,6 +103,9 @@ function parseDestination(input: string, allowQuery: boolean): URL {
     const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
     if (name.length > 253 || !name.split('.').every(part => label.test(part))) throw invalid()
     if (metadataHosts.has(name)) throw new TypeError('Destination address is not allowed.')
+    if (publicOnly && (!name.includes('.') || /(?:^|\.)(?:localhost|local|lan|home|internal|intranet|corp|test|invalid|example|onion|arpa|ts\.net)$/.test(name))) {
+      throw new TypeError('Destination address is not allowed.')
+    }
   }
   return url
 }
@@ -93,11 +114,15 @@ export function validateDestination(url: string): URL {
   return parseDestination(url, false)
 }
 
+export function validatePublicDestination(url: string): URL {
+  return parseDestination(url, true, true)
+}
+
 function aborted(): DOMException {
   return new DOMException('Destination request was aborted.', 'AbortError')
 }
 
-async function resolveAddresses(url: URL, signal: AbortSignal): Promise<LookupAddress[]> {
+async function resolveAddresses(url: URL, signal: AbortSignal, publicOnly = false): Promise<LookupAddress[]> {
   if (signal.aborted) throw aborted()
   const hostname = hostnameOf(url)
   const family = isIP(hostname)
@@ -122,20 +147,63 @@ async function resolveAddresses(url: URL, signal: AbortSignal): Promise<LookupAd
     signal.removeEventListener('abort', onAbort)
   }
   if (addresses.length === 0 || !addresses.every(({ address, family }) => {
-    return admitsAddress(address, family, url.protocol)
+    return publicOnly ? admitsPublicAddress(address, family) : admitsAddress(address, family, url.protocol)
   })) {
+    if (publicOnly) throw new PublicError('Destination address is not allowed.')
     throw new TypeError('Destination address is not allowed.')
   }
   return addresses
 }
 
-export function destinationFetch(base: string): typeof fetch {
-  const origin = validateDestination(base).origin
+function pinnedAgent(addresses: LookupAddress[], limits: Pick<Agent.Options, 'maxHeaderSize' | 'maxResponseSize'> = {}): Agent {
+  return new Agent({
+    ...limits,
+    autoSelectFamily: true,
+    connect: {
+      rejectUnauthorized: true,
+      lookup(_hostname, options, callback) {
+        // Keep the original authority and TLS server name; only the socket's DNS answers change.
+        if (options.all) {
+          callback(null, addresses)
+        } else {
+          const { address, family } = addresses[0]
+          callback(null, address, family)
+        }
+      },
+    },
+  })
+}
+
+export async function publicHttpFetch(url: URL, signal: AbortSignal): Promise<Response> {
+  url = validatePublicDestination(url.href)
+  const addresses = await resolveAddresses(url, signal, true)
+  const dispatcher = pinnedAgent(addresses, { maxHeaderSize: 16 * 1024, maxResponseSize: 2 * 1024 * 1024 })
+  const options: RequestInit & { dispatcher: Agent } = {
+    dispatcher,
+    signal,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'manual',
+    headers: {
+      accept: 'text/html, text/plain, text/markdown, application/xhtml+xml;q=0.9',
+      'accept-encoding': 'gzip, deflate, br',
+    },
+  }
+  try {
+    return await fetch(url, options)
+  } finally {
+    // The caller consumes or cancels the body before making another request.
+    void dispatcher.close().catch(() => {})
+  }
+}
+
+export function destinationFetch(base: string, publicOnly = false): typeof fetch {
+  const origin = parseDestination(base, false, publicOnly).origin
 
   return async (input, init) => {
     // SDK requests can use paths and queries that differ from the configured base.
     const inputUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    const url = parseDestination(inputUrl, true)
+    const url = parseDestination(inputUrl, true, publicOnly)
     if (url.origin !== origin) throw new TypeError('Destination origin does not match configuration.')
 
     let request: Request
@@ -149,22 +217,8 @@ export function destinationFetch(base: string): typeof fetch {
       headers.delete(header)
     }
 
-    const addresses = await resolveAddresses(url, signal)
-    const dispatcher = new Agent({
-      autoSelectFamily: true,
-      connect: {
-        rejectUnauthorized: true,
-        lookup(_hostname, options, callback) {
-          // Keep the original authority and TLS server name; only the socket's DNS answers change.
-          if (options.all) {
-            callback(null, addresses)
-          } else {
-            const { address, family } = addresses[0]
-            callback(null, address, family)
-          }
-        },
-      },
-    })
+    const addresses = await resolveAddresses(url, signal, publicOnly)
+    const dispatcher = pinnedAgent(addresses)
     const options: RequestInit & { dispatcher: Agent } = {
       dispatcher,
       credentials: 'omit',

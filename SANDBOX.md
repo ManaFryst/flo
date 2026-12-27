@@ -57,6 +57,16 @@ entire unit, including detached descendants. If Flo cannot confirm cleanup,
 it rejects the result and disables further commands until the server restarts.
 
 There is no aggregate disk quota on a writable snapshot's host filesystem.
+Remote command tools remain disabled until a hard aggregate limit covers
+repeated writes and descendants, cleanup and restart checks pass, and the
+final sandbox receives independent review.
+
+Local command traces retain bounded stdout and stderr separately from
+initialization or infrastructure diagnostics. A normal nonzero exit can
+still sync validated changes. Exit 127 with the shell's missing-command
+diagnostic is labeled separately; an explicit `exit 127` alone remains a
+nonzero exit. Timeout and cancellation skip normal writeback.
+
 The file-size, process and time limits constrain writes, and Flo validates
 the resulting snapshot before sync. They do not bound the total disk space
 that multiple files can occupy during execution. The caller must provide a

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import type { Execution, Trace } from '../src/agentTypes.ts'
 import { snapshot, type Policy } from './filesystem.ts'
-import { sandbox, SandboxCleanupError } from './sandbox.ts'
+import { sandbox, SandboxCleanupError, SandboxInitializationError } from './sandbox.ts'
 import { check, PublicError } from './persistence.ts'
 import { streamingText, scrub } from './redact.ts'
 import type { Prepared, ToolSpec } from './registry.ts'
@@ -29,7 +29,8 @@ export const commandTools: ToolSpec[] = [
     inputSchema: {type:'object', required:['id'], additionalProperties:false, properties:{id:idField}},
   })),
 ]
-type Task = { info: Execution; stop: AbortController; done: Promise<void> }
+type CommandExecution = Execution & { detail?: string }
+type Task = { info: CommandExecution; stop: AbortController; done: Promise<void> }
 const inside = (base: string, path: string) => {
   const rel = relative(base,path)
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
@@ -80,15 +81,25 @@ export class Commands {
       check(!this.closed && ![...this.jobs.values()].some(j => j.info.state === 'running'), 'A command is still running.')
       check(this.jobs.size < 32, 'Run command handle limit reached.')
       const stop = new AbortController()
-      const info: Execution = {id:crypto.randomUUID(),profile:label,stdout:'',stderr:'',truncated:false,state:'running'}
+      const info: CommandExecution = {id:crypto.randomUUID(),profile:label,stdout:'',stderr:'',truncated:false,state:'running'}
       trace.execution = info
       const deadline = AbortSignal.timeout(seconds * 1000)
       const combined = AbortSignal.any([signal, stop.signal, runSignal, deadline])
       const done = this.run(info,policy,source,String(args.command),readOnly,seconds,combined,update,ask)
+        .then(state => { info.state = state })
         .catch(error => {
-          info.state = deadline.aborted ? 'timed out' : combined.aborted ? 'cancelled' : 'failed'
-          info.stderr = error instanceof PublicError || error instanceof SandboxCleanupError
-            ? scrub(error.message,this.secrets) : `Sandbox ${info.state}. Changes may not have been applied.`
+          info.exitCode ??= null
+          if (error instanceof SandboxCleanupError) {
+            info.exitCode = error.exitCode
+            info.truncated ||= error.truncated
+          } else if (combined.aborted) {
+            const reason = combined.reason
+            info.state = reason instanceof DOMException && reason.name === 'TimeoutError' ? 'timed out' : 'cancelled'
+            return
+          }
+          info.state = error instanceof SandboxInitializationError ? 'sandbox initialization failed' : 'infrastructure failure'
+          info.detail = error instanceof PublicError || error instanceof SandboxCleanupError || error instanceof SandboxInitializationError
+            ? scrub(error.message,this.secrets) : 'Command infrastructure failed. Changes may not have been applied.'
         }).finally(() => { if (!this.closed) update() })
       this.jobs.set(info.id,{info,stop,done})
       if (typeof args.waitMs === 'number') {
@@ -96,7 +107,7 @@ export class Commands {
         try { await Promise.race([done,new Promise<void>(resolve => {timer=setTimeout(resolve, Number(args.waitMs))})]) }
         finally { clearTimeout(timer) }
       } else await done
-      return {structuredContent:info, isError: !['completed','running'].includes(info.state) || !!info.exitCode}
+      return {structuredContent:info, isError: !['completed','running'].includes(info.state)}
     }}
   }
   private async run(info: Execution, policy: Policy, source: string, command: string, readOnly: boolean,
@@ -109,30 +120,31 @@ export class Commands {
       signal.throwIfAborted()
       const chunks = {stdout:'',stderr:''}
       let last = 0
-      const result = await sandbox({root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
-        onOutput: (stream, text) => {
-          if (signal.aborted) return
-          const remaining = 24000 - chunks[stream].length
-          if (text.length > remaining) info.truncated = true
-          chunks[stream] += text.slice(0,remaining)
-          if (performance.now() - last > 150) {
-            info.stdout = streamingText(chunks.stdout,this.secrets)
-            info.stderr = streamingText(chunks.stderr,this.secrets)
-            last = performance.now()
-            update()
-          }
-        }})
-      signal.throwIfAborted()
-      info.exitCode = result.exitCode
-      info.truncated ||= result.truncated
-      info.stdout = streamingText(chunks.stdout,this.secrets)
-      info.stderr = streamingText(chunks.stderr,this.secrets)
-      if (result.timedOut || result.exitCode === null) {
-        info.state = result.timedOut ? 'timed out' : 'failed'
-        return
+      try {
+        const result = await sandbox({root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
+          onOutput: (stream, text) => {
+            const remaining = 24000 - chunks[stream].length
+            if (text.length > remaining) info.truncated = true
+            chunks[stream] += text.slice(0,remaining)
+            if (performance.now() - last > 150) {
+              info.stdout = streamingText(chunks.stdout,this.secrets)
+              info.stderr = streamingText(chunks.stderr,this.secrets)
+              last = performance.now()
+              update()
+            }
+          }})
+        info.exitCode = result.exitCode
+        info.truncated ||= result.truncated
+        if (result.timedOut) return 'timed out'
+        signal.throwIfAborted()
+        if (result.exitCode === null) throw new PublicError('The sandbox stopped without a command exit code.')
+        if (!readOnly) await commit()
+        if (result.exitCode === 127 && /: command not found\s*$/.test(chunks.stderr)) return 'command not found'
+        return result.exitCode === 0 ? 'completed' : 'nonzero exit'
+      } finally {
+        info.stdout = streamingText(chunks.stdout,this.secrets)
+        info.stderr = streamingText(chunks.stderr,this.secrets)
       }
-      if (!readOnly) await commit()
-      info.state = 'completed'
     } finally {
       info.duration = Math.round(performance.now()-start)
       await rm(stage,{recursive:true,force:true})

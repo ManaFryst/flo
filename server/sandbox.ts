@@ -24,18 +24,24 @@ const cleanupTimeout = 7_000
 let mounting: ReturnType<typeof prepareMounts> | undefined
 let cleanupUnverified = false
 
+export class SandboxInitializationError extends Error {}
+
 export class SandboxCleanupError extends Error {
-  constructor() {
+  readonly exitCode: number | null
+  readonly truncated: boolean
+  constructor(exitCode: number | null = null, truncated = false) {
     super('Sandbox cleanup could not be verified. Further commands are disabled until Flo restarts.')
     this.name = 'SandboxCleanupError'
+    this.exitCode = exitCode
+    this.truncated = truncated
   }
 }
 
 function systemMounts() {
   mounting ??= prepareMounts().catch(error => {
     mounting = undefined
-    if (error instanceof Error && !('code' in error)) throw error
-    throw new Error('The required system tools and libraries are unavailable.')
+    throw new SandboxInitializationError(error?.constructor === Error && !('code' in error) ? error.message
+      : 'The required system tools and libraries are unavailable.')
   })
   return mounting
 }
@@ -61,11 +67,11 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
   if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
   const cwd = options.cwd || '.'
   if (!isAbsolute(options.root) || isAbsolute(cwd) || cwd.split('/').includes('..')) {
-    throw new Error('Sandbox cwd must be relative to its snapshot.')
+    throw new SandboxInitializationError('Sandbox cwd must be relative to its snapshot.')
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
       || command.includes('\0') || Buffer.byteLength(command) > 96 * 1024) {
-    throw new Error('Sandbox command or timeout exceeds the supported limits.')
+    throw new SandboxInitializationError('Sandbox command or timeout exceeds the supported limits.')
   }
 
   const [mounts, { root, workspaceCwd }] = await Promise.all([
@@ -78,7 +84,7 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
         if (root === '/' || rel === '..' || rel.startsWith('../') || !(await stat(path)).isDirectory()) throw new Error()
         return { root, workspaceCwd: rel ? `/workspace/${rel}` : '/workspace' }
       } catch {
-        throw new Error('Sandbox snapshot or working directory is invalid.')
+        throw new SandboxInitializationError('Sandbox snapshot or working directory is invalid.')
       }
     })(),
   ])
@@ -106,6 +112,7 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
     let truncated = false
     let stopped = false
     let timedOut = false
+    let exitCode: number | null = null
     let failure: Error | undefined
     let cleanup: NodeJS.Timeout | undefined
     let stopping: Promise<string | null> | undefined
@@ -113,11 +120,11 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
 
     function unverified() {
       cleanupUnverified = true
-      reject(new SandboxCleanupError())
+      reject(new SandboxCleanupError(exitCode, truncated))
     }
 
     function fail(message: string) {
-      failure = new Error(message)
+      failure = state === 'command' || stderrReady ? new Error(message) : new SandboxInitializationError(message)
       stop()
     }
 
@@ -201,6 +208,7 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
       if (!stopped) fail('The user systemd sandbox launcher is unavailable.')
     })
     child.on('close', async code => {
+      if (!stopped && state === 'command') exitCode = code
       clearTimeout(timer)
       signal.removeEventListener('abort', stop)
       await stopping
@@ -220,10 +228,10 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
         }
       }
       if (!failure && !stopped && state !== 'command') {
-        failure = new Error('Sandbox did not start. Check systemd, unprivileged Bubblewrap and the pinned standalone Codex CLI.')
+        failure = new SandboxInitializationError('Sandbox did not start. Check systemd, unprivileged Bubblewrap and the pinned standalone Codex CLI.')
       }
       if (failure) reject(failure)
-      else resolve({ exitCode: stopped ? null : code, timedOut, truncated })
+      else resolve({ exitCode, timedOut, truncated })
     })
     signal.addEventListener('abort', stop, { once: true })
     if (signal.aborted) stop()

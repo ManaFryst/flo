@@ -62,12 +62,15 @@ function Approval({ id, decide, onceOnly }: { id: string; decide: Decide; onceOn
 
 function ExecutionOutput({ execution }: { execution: Execution }) {
   const { profile, state, stdout, stderr, exitCode, truncated, duration } = execution
+  const outcome = state === 'completed' && exitCode
+    ? exitCode === 127 && /: command not found\s*$/.test(stderr) ? 'command not found' : 'nonzero exit'
+    : state.replaceAll('_', ' ')
   return <details className="execution-output">
-    <summary>Execution output · {profile} · {state.replaceAll('_', ' ')}</summary>
-    {(duration !== undefined || typeof exitCode === 'number' || truncated) && <div>
-      {[duration !== undefined && `${duration} ms`, typeof exitCode === 'number' && `Exit code ${exitCode}`,
-        truncated && 'Output truncated'].filter(Boolean).join(' · ')}
+    <summary>Execution output · {profile} · {outcome}{typeof exitCode === 'number' && ` · Exit code ${exitCode}`}</summary>
+    {(duration !== undefined || truncated) && <div>
+      {[duration !== undefined && `${duration} ms`, truncated && 'Output truncated'].filter(Boolean).join(' · ')}
     </div>}
+    {'detail' in execution && typeof execution.detail === 'string' && <div>{execution.detail}</div>}
     {stdout && <><div>stdout</div><pre>{stdout}</pre></>}
     {stderr && <><div>stderr</div><pre>{stderr}</pre></>}
     {!stdout && !stderr && <div>{state === 'running' ? 'No output yet.' : 'No output.'}</div>}

@@ -3,6 +3,7 @@ import { defaultPrompt, selectedProvider, type Settings, type Parameter, type Pr
 import { describe, normalizeUrl } from './provider'
 import { endpoint } from './api'
 import { credentials } from './storage'
+import { WebSearchSettings } from './Builtins'
 
 export type Preferences = { settings: Settings; update: (next: Settings) => void }
 
@@ -157,6 +158,7 @@ export function SettingsView({ settings, update }: Preferences) {
           + Add provider
         </button>
       </section>
+      <WebSearchSettings/>
       <Generation {...{ settings, update }}/>
     </>}
   </div>

@@ -1,4 +1,4 @@
-# Flo v0.2.1
+# Flo v0.3.0 — The Workspace Update
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
@@ -14,6 +14,9 @@ The React interface sends requests to the local Node service and consumes newlin
 | `server/registry.ts`, `server/capabilities.ts` | Tool identities, schema validation, permissions and server configuration |
 | `server/mcp.ts`, `server/network.ts` | MCP transports and destination validation |
 | `server/persistence.ts`, `server/redact.ts` | Private storage, restart recovery and bounded results |
+| `server/builtins.ts`, `server/filesystem.ts`, `server/fs-linux.py` | Native tool policy, scope management and descriptor-relative file access |
+| `server/commands.ts`, `server/sandbox*.ts` | Run-local jobs, staged writeback, Linux launcher and resource checks |
+| `server/search.ts`, `server/webfetch.ts`, `src/citations.ts` | Search providers, static page retrieval and source links |
 
 ## Installation
 
@@ -47,6 +50,28 @@ The Node service replaces the development relay. `VITE_LOCAL_LLM_PORT` is unused
 
 **New chat** retains threads under History. Editing replaces later turns. Changing providers sends retained conversation text to the selected destination on the next turn. Reasoning and the greeting are excluded. Native tool exchanges are restored only for a matching thread, provider ID, endpoint and model while tools are available and the journal retains them. There is no automatic context compaction.
 
+## Workspace and built-in tools
+
+On Linux, Flo creates `~/.flo/workspace/` under the OS account's home, with private directories (0700). It leaves existing content in place. Use distribution Python 3.10+ at `/usr/bin/python3` and ripgrep at `/usr/bin/rg`. Filesystem startup checks fail closed if the location or helper is unsuitable. `FLO_DATA_DIR` changes private application storage only.
+
+**Capabilities → Built-in tools** controls each group and tool. Filesystem and execution default to Allow inside the workspace with loopback inference. This includes file deletion. Use a dedicated workspace with backups. Data from web pages, tool results and project files can contain misleading instructions. A permitted command can do anything allowed by its snapshot, independent of individual editor tool settings. Use scope restrictions or disable execution for narrower access.
+
+**Filesystem scopes** accepts existing paths. Full, Read only, Ask and Deny combine restrictively. A disabled rule is ignored, so use Deny to exclude a child from an allowed parent. Changes cancel active runs and outstanding approvals. Operations outside configured paths are denied. Scope and tool settings are never writable through a native tool.
+
+- Sensitive metadata such as `file_info` on an authorized `.ssh` directory or `.env` file requires fresh approval and loopback inference. Reading those contents is unavailable, including via commands. Flo blocks key material, cloud configuration, browser profiles, password stores, authentication sockets, Git internals and trusted state. See [filesystem policy and limits](FILESYSTEM.md) and the exact lists in `server/fs-linux.py`.
+- `exec_command` runs Bash in a **disposable copy of one project directory**. Use a relative `cwd` and relative paths inside the shell. An exact extra directory scope or expansion from read-only to workspace requires fresh approval. There is no network escalation. `exec_status`, `exec_output` and `exec_cancel` use a handle returned by `waitMs` during that run. One command runs at a time. Ending a run cancels remaining jobs.
+- Install the standalone **Codex CLI 0.179.0**, unprivileged Bubblewrap and a systemd user manager with cgroup v2. [Sandbox setup](SANDBOX.md) describes the pinned helper, required binaries, limits and unsupported environments. Flo builds its own mount policy and invokes the upstream seccomp stage. Missing prerequisites disable execution. A successful launch can still return a nonzero shell exit status. Ordinary exits, including nonzero codes, synchronize validated changes. A timeout or cancellation before sync discards the snapshot. A conflict or interruption during sync can leave partial changes. The trace keeps up to 24,000 characters per output stream.
+
+## Web search and sources
+
+Search and fetch default to Ask. In **Settings → Web search**, choose anonymous Exa or TinyFish. Save and test a TinyFish key before using it. Tests send a public query and may incur charges. The default fallback tries TinyFish only when configured and tested. Choose None to disable fallback. [Provider contracts](SEARCH.md) explains rate limits, errors and restrictions. Neither current adapter applies freshness or domain filters.
+
+`web_fetch` reads public HTTP(S) pages through DNS-pinned connections with per-hop checks, at most five redirects, a 12-second timeout, a 512 KiB decoded body limit and 24,000 characters of extracted text. Static HTML and plain text are supported. Scripts do not run. Flo sends no browser cookies or provider authentication. Links open in your normal browser when clicked and are outside this transport.
+
+Search and fetch assign numbers to URLs within each run. Expand **Sources** to review them. A linked `[1]` identifies a recorded URL; it does not establish that the claim is correct. Unknown IDs remain text.
+
+**Disclosure:** Tools can return local data to the selected inference provider. Non-loopback inference requires approval for local tool results. After a local operation, outbound web and MCP calls require separate approval for their arguments. History carries a local-data flag; switching remote endpoints or replaying expired local-data history can require a new chat. These checks are conservative and do not trace arbitrary transformations. Keep secrets out of prompts and workspace files. Inspect the requested destinations and arguments. No approval permits sending protected file contents.
+
 ## Capabilities → MCP servers
 
 Choose **+ Add server**, save, then **Connect**. Enabled servers start disconnected after a restart. **Test connection** establishes a live connection and discovers tools. Expand the tool count to enable tools and set Ask, Allow or Deny. Refresh manually if the server does not advertise list-change notifications. Disable or disconnect to withdraw its tools.
@@ -70,7 +95,7 @@ For the HTTP example, start `node tests/fixtures/mcp-mock.mjs http 8765` separat
 
 ## Execution and inspection
 
-New tools default to **Ask**. **Allow once** applies to one invocation. **Always allow** persists for that tool, including future arguments. **Deny** in chat rejects one request; Deny in Capabilities removes the tool from future requests. Material definition or configuration changes reset grants. Server annotations do not grant permission. Tools can have real side effects; start with read-only tools and narrow credentials.
+New MCP tools default to **Ask**. **Allow once** applies to one invocation. **Always allow**, when available, persists for that tool, including future arguments. **Deny** in chat rejects one request; Deny in Capabilities removes the tool from future requests. Material MCP definition or configuration changes reset grants. Server annotations do not grant permission. Tools can have real side effects; start with read-only tools and narrow credentials.
 
 One run at a time executes calls sequentially. **Capabilities** exposes defaults of 12 model iterations, 24 calls, 60 seconds per tool, 600 seconds active time, 16 KiB per result and three consecutive identical calls. Approval waits pause active time and expire after ten minutes. A separate 1 MB run output safeguard and 4 MB request/history checks bound large inputs. **Continue** starts a fresh bounded run after a limit. Ambiguous execution failures stop the run without automatic retries.
 
@@ -86,6 +111,8 @@ Expand trace arguments and results for plain-text inspection and copying. Text a
 
 ## Verification
 
-Flo 0.2.1 was tested with a live OpenAI-compatible model and a disposable STDIO MCP fixture. Both streamed `delta.tool_calls` and JSON `message.tool_calls` worked. The checks covered dependent calls, error recovery, denial and inference cancellation. External MCP infrastructure was not exercised.
+The workspace workflow was exercised with an already-running local model, a disposable Python project, failing tests, a targeted edit and a passing rerun. Anonymous Exa and public page retrieval were exercised live. TinyFish and external MCP workflows have deterministic fixtures; live TinyFish acceptance requires a separately supplied key.
+
+Run `node --test tests/{builtins,filesystem,sandbox,search,webfetch,citations}.test.mjs` for focused checks. Review skips on hosts without the Linux sandbox. Optional `python tests/preview.py` requires Playwright Python, Chromium and a running Flo service on port 5173.
 
 `npm test` runs Node tests with disposable local MCP and inference fixtures. `npm run build` checks `src/` and `server/` before bundling. Large on-demand Markdown and Mermaid chunks can produce build warnings.

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import type { Decision, Run, Trace } from './agentTypes'
+import type { Decision, Execution, Run, Trace } from './agentTypes'
 import { Copy } from './Copy'
 import './execution.css'
 
@@ -36,7 +36,7 @@ function plain(value: unknown) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
-function Approval({ id, decide }: { id: string; decide: Decide }) {
+function Approval({ id, decide, onceOnly }: { id: string; decide: Decide; onceOnly?: boolean }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const submitted = useRef(false)
@@ -54,13 +54,28 @@ function Approval({ id, decide }: { id: string; decide: Decide }) {
 
   return error ? <div className="execution-error" role="alert">{error}</div> :
     <div className="actions" aria-busy={pending}>
-      {decisions.map(([decision, label]) => <button type="button" key={decision} disabled={pending}
-        onClick={() => void submit(decision)}>{label}</button>)}
+      {decisions.filter(([decision]) => !onceOnly || decision !== 'always')
+        .map(([decision, label]) => <button type="button" key={decision} disabled={pending}
+          onClick={() => void submit(decision)}>{label}</button>)}
     </div>
 }
 
+function ExecutionOutput({ execution }: { execution: Execution }) {
+  const { profile, state, stdout, stderr, exitCode, truncated, duration } = execution
+  return <details className="execution-output">
+    <summary>Execution output · {profile} · {state.replaceAll('_', ' ')}</summary>
+    {(duration !== undefined || typeof exitCode === 'number' || truncated) && <div>
+      {[duration !== undefined && `${duration} ms`, typeof exitCode === 'number' && `Exit code ${exitCode}`,
+        truncated && 'Output truncated'].filter(Boolean).join(' · ')}
+    </div>}
+    {stdout && <><div>stdout</div><pre>{stdout}</pre></>}
+    {stderr && <><div>stderr</div><pre>{stderr}</pre></>}
+    {!stdout && !stderr && <div>{state === 'running' ? 'No output yet.' : 'No output.'}</div>}
+  </details>
+}
+
 export const ToolTrace = memo(function ToolTrace({ trace, decide }: { trace: Trace; decide?: Decide }) {
-  const { name, server, status, approval, duration, result, truncated } = trace
+  const { name, server, status, approval, duration, result, truncated, policy, execution, onceOnly } = trace
   const actionable = status === 'awaiting_approval' && approval && decide
   const argumentsText = plain(trace.arguments)
   const error = status === 'failed' || status === 'timed_out'
@@ -71,14 +86,20 @@ export const ToolTrace = memo(function ToolTrace({ trace, decide }: { trace: Tra
     </div>
     {actionable ? <>
       <div>Permission required · Arguments</div>
+      {policy && <div className="execution-policy">Policy: {policy}</div>}
       <Copy text={argumentsText} label="Copy arguments"/>
       <pre>{argumentsText}</pre>
-      <Approval key={approval} id={approval} decide={decide}/>
+      <Approval key={approval} id={approval} decide={decide} onceOnly={onceOnly}/>
     </> : argumentsText !== undefined && <details>
       <summary>Arguments</summary>
       <Copy text={argumentsText} label="Copy arguments"/>
       <pre>{argumentsText}</pre>
     </details>}
+    {!actionable && policy && <details>
+      <summary>Policy</summary>
+      <div className="execution-policy">{policy}</div>
+    </details>}
+    {execution && <ExecutionOutput key={execution.id} execution={execution}/>}
     {result !== undefined && <details>
       <summary>{error ? 'Error details' : 'Result'}</summary>
       <div className="actions"><Copy text={result} label="Copy result"/></div>

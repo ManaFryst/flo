@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from './api'
 import type { CapabilitiesState, Limits, ServerView } from './agentTypes'
+import { BuiltinCapabilities } from './Builtins'
 import './capabilities.css'
 
 type ServerConfig = Pick<ServerView, 'name' | 'transport' | 'command' | 'args' | 'cwd' | 'url' | 'enabled' | 'timeout'>
@@ -344,6 +345,7 @@ export default function Capabilities() {
       {pollError && <small role="alert" className="cap-error">Couldn’t load capabilities: {pollError}</small>}
     </div>}
     {!state && !pollError && <small role="status">Loading…</small>}
+    {editor === undefined && <BuiltinCapabilities/>}
     {state && <>
       <section>
         {editor !== undefined

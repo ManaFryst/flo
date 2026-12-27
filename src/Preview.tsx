@@ -18,6 +18,43 @@ function isolated(html: string) {
   return `<!doctype html>${meta('about:')}<style>*{border:0;margin:0}iframe{display:block;width:100%;height:100vh}</style><iframe title="Output" sandbox="allow-scripts" srcdoc="${escaped}"></iframe>`
 }
 
+// Report failures inside the opaque frame. No bridge to the parent or
+// network access is needed, even when an imported module fails to load.
+const diagnostics = script(`(() => {
+  let notice
+  function report(message) {
+    if (!notice) {
+      notice = document.createElement('div')
+      notice.setAttribute('role', 'status')
+      notice.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:2147483647;padding:12px;background:#191919;color:#eee;font:14px/1.5 system-ui;overflow-wrap:anywhere;max-height:35vh;overflow:auto'
+    }
+    notice.textContent = message
+    ;(document.body || document.documentElement).append(notice)
+  }
+  addEventListener('securitypolicyviolation', event => {
+    if (event.effectiveDirective.startsWith('script-src') || event.effectiveDirective === 'connect-src') {
+      report('Preview blocked a script or network request. Ask for self-contained HTML with inline JavaScript and CSS, without external imports or fetches.')
+    }
+  })
+  addEventListener('error', event => {
+    if (event.message) report(event.message)
+    else if (event.target instanceof HTMLScriptElement) report('Script unavailable. Use inline JavaScript in this preview.')
+  }, true)
+  addEventListener('unhandledrejection', event => report('Script failed: ' + String(event.reason)))
+  console.log = (...args) => {
+    const line = document.createElement('pre')
+    line.textContent = args.join(' ')
+    ;(document.body || document.documentElement).append(line)
+  }
+  addEventListener('load', () => {
+    if (notice) { document.body?.append(notice); return }
+    if (!document.body || document.body.innerText.trim()) return
+    if (document.body.querySelector('canvas,svg,img,video,audio,input,button,textarea,select')) return
+    if (Array.from(document.body.children).some(el => el.getBoundingClientRect().height)) return
+    report('No visible HTML output. Check Source for incomplete markup or missing scripts.')
+  })
+})()`)
+
 async function page(blocks: Block[]) {
   const { lang, code } = blocks[0]
   if (lang === 'mermaid') {
@@ -39,10 +76,8 @@ async function page(blocks: Block[]) {
   const html = blocks.filter(b => b.lang === 'html').map(b => b.code).join('\n')
   const js = blocks.filter(b => ['js','javascript'].includes(b.lang)).map(b => script(b.code)).join('')
   const sample = '<small>CSS sample</small><main><h1>Heading</h1><p>Sample paragraph.</p><button>Button</button></main>'
-  const consoleOutput = script(`console.log=(...args)=>{
-    const line=document.createElement('pre');line.textContent=args.join(' ');document.body.append(line)
-  };window.onerror=message=>console.log(message)`)
-  return isolated(`<style>${css.replace(/<\/style/gi, '<\\/style')}</style><body>${consoleOutput}${html || (css ? sample : '<div id="app"></div>')}${js}`)
+  const documentStart = /^\s*(?:<!doctype\s|<html\b|<head\b)/i.test(html) ? '' : '<body>'
+  return isolated(`<style>${css.replace(/<\/style/gi, '<\\/style')}</style>${diagnostics}${documentStart}${html || (css ? sample : '<div id="app"></div>')}${js}`)
 }
 
 function Data({ value, name }: { value: unknown; name?: string }) {
@@ -78,7 +113,10 @@ export function Preview({ block, siblings, close }: { block: Block; siblings: Bl
   const [source, show] = useState(false)
   const [mobile, size] = useState(false)
   const [version, restart] = useState(0)
-  const [related] = useState(() => siblings.filter(b => web.includes(b.lang)))
+  // Keep the chosen document stable when resizing the dialog. Other HTML
+  // examples in the same answer often contain conflicting IDs and scripts.
+  const [related] = useState(() => siblings.filter(b =>
+    web.includes(b.lang) && (b.lang !== 'html' || block.lang !== 'html' || b === block)))
   const [single] = useState([block])
   const together = web.includes(block.lang) && related.length > 1
   const [combined, combine] = useState(together)

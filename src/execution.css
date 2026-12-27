@@ -19,6 +19,42 @@
   color: #e2b0b0;
 }
 
+.execution-policy {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.execution-output > div {
+  margin-block: .2em;
+}
+
+.run-sources {
+  margin-top: .55em;
+  color: #aaa;
+  font-size: max(12px, var(--small));
+  overflow-wrap: anywhere;
+}
+
+.run-sources ul {
+  margin: .2em 0 .5em;
+  padding-left: 1.5em;
+  list-style: none;
+}
+
+.run-sources li + li {
+  margin-top: .5em;
+}
+
+.run-sources small {
+  display: block;
+  font-size: inherit;
+}
+
+.markdown .citation {
+  font-size: .85em;
+  white-space: nowrap;
+}
+
 .execution-trace pre,
 .run-inspector pre {
   margin: .3em 0 .5em;

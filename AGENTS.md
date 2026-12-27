@@ -4,9 +4,16 @@ Flo is a local-first personal AI agent harness. Keep the +_+ face and the existi
 
 ## Operating agreement
 
-- The human owns scope, design and acceptance. Treat ChatGPT briefs delivered by the human as approved unless stated otherwise. Direct human instructions take precedence. v0.2 covers MCP tools and bounded native calls; later roadmap items require another brief.
+- The human owns scope, design and acceptance. Treat ChatGPT briefs delivered by the human as approved unless stated otherwise. Direct human instructions take precedence. v0.3 covers native workspace tools, offline execution and public web research. Publication and tagging require separate approval.
 - Astra owns implementation and verification. Explain minor reversible departures; escalate consequential decisions. Preserve unrelated edits and obtain explicit approval for destructive operations.
 - Delegate independent work selectively to GPT-6.2 Sol. Give each agent non-overlapping scope, require evidence and verify integration yourself. Report Sol unavailability and any substitute model.
+
+## Privacy — required for every change
+
+- This repository is public. Keep the owner's personal information, private email, local paths, devices, network details, server names, credentials, MCP configuration, conversations and execution history out of tracked files and public communications. Use synthetic fixtures, generic paths and example domains. Public repository access does not authorize disclosure.
+- Before staging, review changed and untracked files, including generated content. Stage only explicitly reviewed paths. Keep private files ignored and outside the project. Exclude screenshots, recordings, logs and attachments unless individually approved and checked for private content and metadata.
+- Before committing, inspect the full staged diff and verify the Git author and committer use a public-safe identity and no-reply email. Run a local, redacted secret scan of staged content. Before pushing, review and scan every outgoing commit, including intermediate history, messages and tags. Apply the same privacy review to issues, PRs, releases and CI output.
+- If checks cannot run or privacy is uncertain, stop publication and ask the owner. If a possible leak is found, notify the owner privately without repeating sensitive values. Never upload private material to a scanning service.
 
 ## Commands and checks
 
@@ -16,6 +23,10 @@ Flo is a local-first personal AI agent harness. Keep the +_+ face and the existi
 - Verify runtime changes end to end. Inspect actual desktop and mobile screenshots for UI changes. Separate mock results from real integration evidence. Do not start models, download weights or change inference configuration without approval.
 
 ## Boundaries to preserve
+
+- Keep `~/.flo/workspace/` separate from trusted application state. `FLO_DATA_DIR` does not isolate the workspace. Use synthetic homes and disposable fixtures for tests. Read `FILESYSTEM.md`, `SANDBOX.md` and `SEARCH.md` before changing a boundary.
+- Built-ins use the same registry, approval checks and journal as MCP. Preserve one-shot decisions, restrictive scope precedence, revocation, verified sandbox cleanup and validated snapshot sync. Never fall back to host execution or relax networking. Check live sandbox tests for skips.
+- Keep public-only networking separate from explicitly configured provider and MCP destinations. Preserve local-data flags, disclosure checks, private settings and run-scoped citation identity.
 
 - Current human refinements outrank historical visual references. Keep the thin composer, reactive face and fragmented transitions. `src/motion.ts` uses 40 ms frame units. `src/main.tsx` selects interactive `/` and `/presentation`; `/demo` is scripted and cannot verify inference.
 - `src/useChat.ts` owns threads and consumes NDJSON; Close hides chat, Stop cancels the backend run. `src/provider.ts` normalizes inference including native calls. Keep reasoning, raw responses and Markdown separate. Exclude greetings and reasoning from model context.

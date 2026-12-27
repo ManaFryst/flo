@@ -1,4 +1,6 @@
-import { lazy, memo, Suspense, useCallback } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo } from 'react'
+import type { Source } from './agentTypes'
+import { safeSources } from './citations'
 import { Copy } from './Copy'
 import type { Live } from './ChatControls'
 import type { Message } from './domain'
@@ -30,7 +32,35 @@ type EntryProps = {
   edit: (m: Message) => void
 }
 
+function SourceDate({ label, date }: { label: string; date?: string }) {
+  if (!date) return null
+  const parsed = new Date(date)
+  if (!Number.isFinite(parsed.getTime())) return <> · {label} {date}</>
+  const iso = parsed.toISOString()
+  return <> · {label} <time dateTime={iso} title={date}>{iso.slice(0, 10)}</time></>
+}
+
+function Sources({ sources }: { sources: ReadonlyMap<number, Source> }) {
+  if (!sources.size) return null
+  return <details className="run-sources">
+    <summary>Sources ({sources.size})</summary>
+    <ul>
+      {[...sources.values()].sort((a, b) => a.id - b.id).map(source => <li key={source.id}>
+        <a href={source.url} target="_blank" rel="noopener noreferrer">
+          [{source.id}] {source.title?.trim() || source.url}
+        </a>
+        <small>{source.provider}
+          <SourceDate label="Published" date={source.published}/>
+          <SourceDate label="Retrieved" date={source.retrieved}/>
+        </small>
+      </li>)}
+    </ul>
+  </details>
+}
+
 const Entry = memo(function Entry({ m, busy, streaming, disabled, retry, decide, resume, edit }: EntryProps) {
+    const runSources = m.role === 'assistant' ? m.run?.sources : undefined
+    const sources = useMemo(() => safeSources(runSources), [runSources])
     if (m.role === 'user') return <div className="entry user">
       <div>{m.content}</div>
       <div className="actions">
@@ -47,7 +77,7 @@ const Entry = memo(function Entry({ m, busy, streaming, disabled, retry, decide,
           <div>{step.reasoning}</div>
         </details>}
         {step.content && <Suspense fallback={<small>Rendering…</small>}>
-          <Content text={step.content} streaming={false}/>
+          <Content text={step.content} streaming={false} sources={sources}/>
         </Suspense>}
         {step.traces.map(trace => <ToolTrace key={trace.id} trace={trace}
           decide={index === steps.length - 1 ? decide : undefined}/>)}
@@ -58,8 +88,9 @@ const Entry = memo(function Entry({ m, busy, streaming, disabled, retry, decide,
         <div>{m.reasoning}</div>
       </details>}
       {m.content && <Suspense fallback={<small>Rendering…</small>}>
-        <Content text={m.content} streaming={generating}/>
+        <Content text={m.content} streaming={generating} sources={sources}/>
       </Suspense>}
+      <Sources sources={sources}/>
       {m.error && <small role="alert">{m.error}</small>}
       {m.status === 'stopped' && !m.error && <small>Stopped</small>}
       {retryNote && <small className="run-retry-note" id={`retry-${m.id}`}>Running this again may repeat tool actions.</small>}

@@ -1,0 +1,81 @@
+.sheet .builtin-settings {
+  overflow-wrap: anywhere;
+}
+
+.sheet .builtin-settings form {
+  display: block;
+  padding: 0;
+  background: transparent;
+}
+
+.sheet .builtin-settings select {
+  min-width: 0;
+  max-width: 64%;
+  padding: .3em;
+}
+
+.builtin-group, .builtin-row {
+  border-bottom: 1px solid #292929;
+  padding: .65em 0;
+}
+
+.builtin-group summary {
+  cursor: pointer;
+}
+
+.sheet .builtin-group summary small {
+  display: inline;
+  margin-left: .5em;
+}
+
+.sheet .builtin-group > label:last-child {
+  border-bottom: 0;
+}
+
+.builtin-subsection {
+  margin-top: 1.35em;
+}
+
+.builtin-subsection h4, .builtin-subsection h5 {
+  margin: .6em 0;
+  font-size: 1em;
+}
+
+.builtin-row, .builtin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1em;
+}
+
+.builtin-row {
+  justify-content: space-between;
+}
+
+.sheet .builtin-actions button {
+  font-weight: 700;
+  text-underline-offset: .25em;
+}
+
+.sheet .builtin-settings .builtin-error {
+  color: #d5adff;
+}
+
+@container (width < 980px) {
+  .sheet .builtin-settings select {
+    font-size: 16px;
+  }
+}
+
+@container (width < 500px) {
+  .sheet .builtin-settings label:has(> :is(select, input:not([type=checkbox]))) {
+    display: block;
+  }
+
+  .sheet .builtin-settings label > :is(select, input:not([type=checkbox])) {
+    display: block;
+    width: 100%;
+    max-width: none;
+    margin-top: .3em;
+  }
+}

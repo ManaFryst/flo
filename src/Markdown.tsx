@@ -7,6 +7,8 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import hljs from 'highlight.js/lib/common'
 import type { Element, Root } from 'hast'
+import type { Source } from './agentTypes'
+import { linkCitations } from './citations'
 import { Copy } from './Copy'
 import { Preview, type Block, canView } from './Preview'
 
@@ -27,8 +29,8 @@ function prepare(source: string, streaming: boolean) {
   return result + prose(streaming ? remend(tail, { linkMode: 'text-only', katex: false }) : tail)
 }
 
-type CodeNode = Element & { block?: Block; siblings?: Block[] }
-function collectCode() {
+type CodeNode = Element & { block?: Block; siblings?: Block[]; streaming?: boolean }
+function collectCode(options: { streaming: boolean }) {
   return (root: Root) => {
     const blocks: Block[] = []
     function visit(node: CodeNode) {
@@ -40,6 +42,7 @@ function collectCode() {
         const lang = classes.find(x => x.startsWith('language-'))?.slice(9).toLowerCase() || 'text'
         node.block = { lang: classes.includes('math-display') ? 'tex-display' : lang, code }
         node.siblings = blocks
+        node.streaming = options.streaming
         blocks.push(node.block)
       }
       for (const c of node.children) if (c.type === 'element') visit(c)
@@ -61,11 +64,13 @@ const Highlight = memo(function Highlight({ lang, code }: Block) {
   const html = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
   return <code dangerouslySetInnerHTML={{ __html: html }}/>
 })
-function CodeBlock({ block, siblings }: { block: Block; siblings: Block[] }) {
+function CodeBlock({ block, siblings, streaming }: { block: Block; siblings: Block[]; streaming?: boolean }) {
   const [open, set] = useState(false)
   return <div className="codeblock">
     <div className="tools"><small>{block.lang}</small>
-      {canView(block.lang) && <button onClick={() => set(true)}>View</button>}
+      {canView(block.lang) && <button disabled={streaming} onClick={() => set(true)}>
+        {streaming ? 'Waiting for code…' : 'View'}
+      </button>}
       <Copy text={block.code}/>
     </div>
     <pre><Highlight {...block}/></pre>
@@ -80,23 +85,29 @@ function SafeImage({ src, alt }: { src?: string; alt?: string }) {
     : <button onClick={() => set(true)}>Load image · {alt || src}</button>
 }
 const components: Components = {
-  a: ({ href, children }) => href && /^(https?:\/\/|mailto:)/i.test(href)
-    ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>,
+  a: ({ href, children, className, 'aria-label': label }) => href && /^(https?:\/\/|mailto:)/i.test(href)
+    ? <a href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={label}>{children}</a>
+    : <>{children}</>,
   img: ({ src, alt }) => <SafeImage src={typeof src === 'string' ? src : undefined} alt={alt}/>,
   table: ({ children }) => <div className="table"><table>{children}</table></div>,
   code: ({ className, children }) => className?.includes('math-inline')
     ? <Formula text={String(children)}/> : <code>{children}</code>,
   pre: ({ node, children }) => {
-    const { block, siblings } = node as CodeNode
+    const { block, siblings, streaming } = node as CodeNode
     if (!block || !siblings) return <pre>{children}</pre>
     return block.lang === 'tex-display' ? <Formula display text={block.code}/>
-      : <CodeBlock block={block} siblings={siblings}/>
+      : <CodeBlock block={block} siblings={siblings} streaming={streaming}/>
   },
 }
-export const RichText = memo(function RichText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+export const RichText = memo(function RichText({ text, streaming = false, sources }: {
+  text: string; streaming?: boolean; sources?: ReadonlyMap<number, Source>
+}) {
+  const markdown = prepare(text, streaming)
   return <div className="markdown">
-    <Markdown skipHtml remarkPlugins={[gfm, math]} rehypePlugins={[collectCode]} components={components}>
-      {prepare(text, streaming)}
+    <Markdown skipHtml remarkPlugins={[gfm, math]}
+      rehypePlugins={sources?.size ? [[collectCode, { streaming }], [linkCitations, { sources, markdown }]]
+        : [[collectCode, { streaming }]]} components={components}>
+      {markdown}
     </Markdown>
   </div>
 })

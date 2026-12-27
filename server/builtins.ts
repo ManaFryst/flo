@@ -192,7 +192,7 @@ export class Builtins {
     this.config=next
     this.refresh()
   }
-  session(secrets:string[], provider:string, limit:number, priorLocal:boolean) {
+  session(secrets:string[], provider:string, limit:number, priorLocal:boolean, paired=false) {
     const commands = new Commands(secrets)
     const config = this.config
     let local = priorLocal
@@ -200,8 +200,10 @@ export class Builtins {
     const prepare: NonNullable<Options['prepare']> = async (tool,args,signal,trace,update,run) => {
       check(this.config === config,'Policy changed.')
       const name = tool.originalName
+      if(paired) check(tool.source==='builtin' && ['native:filesystem','native:search','native:fetch'].includes(tool.serverId))
       const external = tool.source==='mcp' || name==='web_search' || name==='web_fetch'
       if (external) {
+        check(!paired || !local,'External disclosure of workspace context requires a local session.')
         checkDisclosure(args,secrets)
         check(JSON.stringify(redact(args,secrets,tool.inputSchema))===JSON.stringify(args),
           'Cannot send arguments that are hidden from review.')
@@ -230,7 +232,9 @@ export class Builtins {
       if (tool.serverId==='native:execution') {
         prepared=commands.prepare(this.policy,config.profile,name,args,trace,update,signal,limit)
       } else {
-        const plan=await planFile(this.policy,name,args,signal)
+        check(!paired || !remote,'Paired workspace access requires loopback inference.')
+        const plan=await planFile(paired?{...this.policy,workspaceOnly:true}:this.policy,name,args,signal)
+        check(!paired || (!plan.sensitive && !plan.ask),'This operation requires a local session.')
         check(!remote || !plan.sensitive,'Protected metadata requires loopback inference.')
         const display=plan.paths.map(path=>path.startsWith(this.policy.home+'/')?'~'+path.slice(this.policy.home.length):path)
         prepared={onceOnly:plan.ask || plan.sensitive,policy:`${name}: ${display.join(', ')}${plan.sensitive?' · protected metadata only':''}`,

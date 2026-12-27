@@ -29,6 +29,7 @@ export interface Options {
   guidance?: (tools: Registered[]) => string
   validateOutbound?: (tool: Registered, args: Record<string,unknown>) => void
   finish?: () => Promise<void>
+  authorize?: () => Promise<void>
 }
 
 class Limit extends Error {}
@@ -132,6 +133,8 @@ export class Agent {
       }
     }
     if (!args || typeof args !== 'object' || Array.isArray(args) || !tool.valid(args)) return unavailable('Invalid tool arguments for this schema.')
+    if(this.options.authorize) await cancellable(this.options.authorize(),this.signal)
+    this.signal.throwIfAborted()
     let prepared: Prepared | undefined
     if (this.options.prepare) {
       try {
@@ -164,6 +167,8 @@ export class Agent {
     const timeout = AbortSignal.timeout(limits.toolSeconds * 1000)
     const signal = AbortSignal.any([this.signal, timeout])
     try {
+      if(this.options.authorize) await cancellable(this.options.authorize(),signal)
+      signal.throwIfAborted()
       const result = await cancellable(registry.dispatch(tool, args, true, signal, limits.toolSeconds * 1000, prepared), signal)
       signal.throwIfAborted()
       const { isError, ...normalized } = normalizeResult(result, secrets, limits.resultBytes)
@@ -181,7 +186,11 @@ export class Agent {
   }
   private async iteration() {
     const o = this.options
-    const offered = new Map((o.useTools ? o.registry.available() : []).map(t => [t.name, t]))
+    if(o.authorize) await cancellable(o.authorize(),this.signal)
+    this.checkTime()
+    const offered = new Map((o.useTools ? o.registry.available() : [])
+      .filter(t=>!o.authorize || (t.source==='builtin' && ['native:filesystem','native:search','native:fetch'].includes(t.serverId)))
+      .map(t => [t.name, t]))
     const tools = [...offered.values()].map(t => o.registry.definition(t))
     const runtime = tools.length ? [instructions, o.guidance?.([...offered.values()])].filter(Boolean).join(' ') : ''
     const system = [runtime, o.prompt].filter(Boolean).join('\n\n')

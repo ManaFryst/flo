@@ -5,7 +5,7 @@ import { PublicError, check } from './persistence.ts'
 import type { ToolSpec } from './registry.ts'
 
 export type Scope = {path: string; mode: 'full' | 'read' | 'ask' | 'deny'; enabled: boolean; name?: string}
-export type Policy = {home: string; root: string; state: string; scopes: Scope[]}
+export type Policy = {home: string; root: string; state: string; scopes: Scope[]; workspaceOnly?:boolean}
 
 const path = {type: 'string', minLength: 1, maxLength: 2048}
 const text = {type: 'string', maxLength: 262144}

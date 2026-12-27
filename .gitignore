@@ -72,6 +72,8 @@ data/
 runtime/
 servers.json*
 builtins.json*
+remote.json*
+*.sock
 __pycache__/
 runs.json*
 settings.json*

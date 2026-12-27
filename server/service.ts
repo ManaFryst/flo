@@ -8,6 +8,7 @@ import { destinationFetch } from './network.ts'
 import { describe, normalizeUrl, openAI, payload } from '../src/provider.ts'
 import type { Generation, InputMessage, Model } from '../src/domain.ts'
 import type { Decision } from '../src/agentTypes.ts'
+import type { Remote } from './remote.ts'
 
 type RequestData = {
   providerId: string; thread: string
@@ -16,13 +17,13 @@ type RequestData = {
   approval: string; decision: Decision
 }
 
-async function body(req: IncomingMessage) {
+export async function body(req: IncomingMessage, limit=4_000_000) {
   check(req.headers['content-type'] === 'application/json')
   const chunks = []
   let bytes = 0
   for await (const chunk of req) {
     bytes += chunk.length
-    check(bytes <= 4_000_000, 'Request too large.')
+    check(bytes <= limit, 'Request too large.')
     chunks.push(chunk)
   }
   const data = JSON.parse(Buffer.concat(chunks).toString())
@@ -42,6 +43,8 @@ export class Service {
   capabilities: Capabilities
   journal: Journal
   current?: Agent
+  remote?: Remote
+  private owner?: string
   active?: Promise<void>
   builtins: Builtins
   changing = false
@@ -52,6 +55,7 @@ export class Service {
   }
   async close() {
     this.current?.cancel()
+    await this.remote?.close()
     await this.active
     await this.capabilities.close()
   }
@@ -61,6 +65,7 @@ export class Service {
     const host = `127.0.0.1:${req.socket.localPort}`
     const origin = req.headers.origin
     if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== host ||
+      Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-') || k.startsWith('tailscale-') || k==='forwarded') ||
       req.headers['sec-fetch-site'] !== 'same-origin' || req.headers['x-flo'] !== '1' ||
       (origin !== undefined || req.method !== 'GET') && origin !== `http://${host}`) {
       res.writeHead(403).end()
@@ -69,6 +74,10 @@ export class Service {
     const reply = (value: unknown) => res.end(JSON.stringify(value))
     try {
       await this.builtins.ready
+      if (req.url==='/api/remote' && this.remote) {
+        check(req.method==='GET'||req.method==='POST')
+        return reply(await this.remote.admin(req.method==='POST'?await body(req,256000):undefined))
+      }
       if (req.method === 'GET' && req.url === '/api/builtins') return reply(this.builtins.view())
       if (req.method === 'GET' && req.url === '/api/capabilities') return reply(this.capabilities.view())
       check(req.method === 'POST')
@@ -113,7 +122,20 @@ export class Service {
       reply({ error: error instanceof PublicError ? error.message : 'Local service request failed.' })
     }
   }
-  private async start(data: RequestData, res: ServerResponse) {
+  cancelRemote(token:string) {
+    if(this.owner===token) this.current?.cancel()
+  }
+  remoteDecision(token:string,route:string,data:Record<string,any>) {
+    check(token && this.owner===token && this.current && this.current.run.id===data.id)
+    if(route==='/api/stop') return this.current.cancel()
+    check(route==='/api/decision' && (data.decision==='once'||data.decision==='deny'))
+    this.current.decide(data.approval,data.decision)
+  }
+  async remoteRun(data:Record<string,any>, res:ServerResponse, token:string, verify:()=>Promise<void>) {
+    check(token)
+    await this.start(data as RequestData,res,{token,verify})
+  }
+  private async start(data: RequestData, res: ServerResponse, peer?:{token:string;verify:()=>Promise<void>}) {
     check(!this.current && !this.changing, 'Another run or configuration change is active. Wait for completion.')
     const { id, provider, prompt, generation, model, mode } = data
     check(typeof id === 'string' && /^[\da-f-]{36}$/.test(id) && !this.journal.find(id), 'Invalid or previously used run ID.')
@@ -122,10 +144,12 @@ export class Service {
     check(Object.keys(generation).every(k => ['stream','temperature','top_p','max_tokens','frequency_penalty','presence_penalty'].includes(k)))
     const dest = target(data)
     check(typeof data.providerId === 'string' && typeof data.thread === 'string')
-    const scope = createHash('sha256').update(JSON.stringify([data.providerId, dest.url, model.id, data.thread])).digest('hex')
+    const scope = createHash('sha256').update(JSON.stringify([data.providerId, dest.url, model.id, data.thread,
+      ...peer ? ['remote',peer.token] : []])).digest('hex')
     const allowed = mode !== 'disabled' && (mode === 'enabled' || !model.supported || model.supported.includes('tools'))
     const choice = model.supported?.includes('tool_choice') ? 'auto' : undefined
     const history: InputMessage[] = []
+    const included=new Set<string>()
     let priorLocal = false
     for (const { role, content, runId, localData } of data.history) {
       check((role === 'assistant' || role === 'user') && typeof content === 'string')
@@ -136,6 +160,8 @@ export class Service {
           'This conversation contains local tool data. Start a new chat before switching providers or using expired history.')
       }
       if (allowed && record && record.scope === scope && this.capabilities.registry.available().length) {
+        check(!included.has(record.run.id),'Repeated history entry.')
+        included.add(record.run.id)
         history.push(...record.exchanges)
       }
       if (content) history.push({role, content})
@@ -143,10 +169,12 @@ export class Service {
     check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
     res.setHeader('Content-Type', 'application/x-ndjson')
     const secrets = [dest.key, ...this.capabilities.secrets(), ...this.builtins.secrets()].filter(Boolean)
+    this.owner=peer?.token
     const agent = this.current = new Agent({
       id, provider, model: model.id, history, prompt, useTools: allowed,
       registry: this.capabilities.registry, limits: this.capabilities.state.limits,
-      secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal),
+      secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer),
+      authorize:peer?.verify,
       infer: (messages, tools, signal, update) => openAI.complete({
         ...dest, messages, tools, generation, signal, model, toolChoice: choice,
       }, update),
@@ -162,6 +190,6 @@ export class Service {
     if (priorLocal) agent.run.localData = true
     res.on('close', () => { if (!res.writableEnded) agent.cancel() })
     try { this.active=agent.start(); await this.active; res.end() }
-    finally { this.current = undefined; this.active = undefined }
+    finally { this.current = undefined; this.active = undefined; this.owner=undefined }
   }
 }

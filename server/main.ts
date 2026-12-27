@@ -2,10 +2,12 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { Service } from './service.ts'
+import { Remote } from './remote.ts'
 
 const arg = process.argv.indexOf('--port')
 const port = Number(arg >= 0 ? process.argv[arg + 1] : process.env.PORT || 5173)
 const service = new Service()
+service.remote = new Remote(service,service.journal.files)
 const mime: Record<string,string> = {
   '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.woff2':'font/woff2',
   '.woff':'font/woff', '.svg':'image/svg+xml', '.png':'image/png', '.ttf':'font/ttf',
@@ -29,7 +31,10 @@ const server = createServer(async (req, res) => {
 const vite = process.argv.includes('--dev') ? await (await import('vite')).createServer({
   server: { middlewareMode: true, hmr: { server }, cors: false },
 }) : undefined
-server.listen(port, '127.0.0.1', () => console.log(`Flo http://127.0.0.1:${port}/`))
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Flo http://127.0.0.1:${port}/`)
+  void service.builtins.ready.then(()=>service.remote?.restore())
+})
 async function shutdown() {
   server.close()
   await service.close()

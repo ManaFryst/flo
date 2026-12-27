@@ -83,6 +83,7 @@ class Policy:
     def __init__(self, value, data_overrides):
         self.home = canonical(value["home"])
         self.root = canonical(value["root"])
+        self.workspace_only = value.get("workspaceOnly", False)
         self.blocked = [
             canonical(value["state"]),
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -98,6 +99,7 @@ class Policy:
                 self.scopes.append((canonical(scope["path"], self.home), scope["mode"]))
 
     def classify(self, path):
+        require(not self.workspace_only or beneath(path, self.root), "denied")
         require(any(beneath(path, root) and path != root for root in SAFE_BASES), "denied")
         require(not any(beneath(path, root) for root in self.blocked), "denied")
         require(not beneath(path, self.home + "/.flo") or beneath(path, self.root), "denied")
@@ -112,8 +114,10 @@ class Policy:
 
     def access(self, path, write=False, metadata=False):
         sensitive = self.classify(path)
+        require(not self.workspace_only or not sensitive, "denied")
         matches = [(root, mode) for root, mode in self.scopes if beneath(path, root)]
         modes = {mode for _, mode in matches}
+        require(not self.workspace_only or "ask" not in modes, "denied")
         require(modes and "deny" not in modes and (not write or "read" not in modes), "denied")
         require(not sensitive or metadata, "sensitive")
         return sensitive, {root for root, mode in matches if mode == "ask"}, "read" in modes

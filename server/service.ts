@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { Agent } from './agent.ts'
+import { Builtins } from './builtins.ts'
 import { Capabilities } from './capabilities.ts'
 import { Files, Journal, check, PublicError } from './persistence.ts'
 import { destinationFetch } from './network.ts'
@@ -11,7 +12,7 @@ import type { Decision } from '../src/agentTypes.ts'
 type RequestData = {
   providerId: string; thread: string
   id: string; url: string; key: string; provider: string; model: Model; mode: string
-  generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; runId?: string}[]
+  generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; runId?: string; localData?: boolean}[]
   approval: string; decision: Decision
 }
 
@@ -41,13 +42,17 @@ export class Service {
   capabilities: Capabilities
   journal: Journal
   current?: Agent
+  active?: Promise<void>
+  builtins: Builtins
   changing = false
-  constructor(files = new Files()) {
+  constructor(files = new Files(), home?: string) {
     this.capabilities = new Capabilities(files)
     this.journal = new Journal(files)
+    this.builtins = new Builtins(files,this.capabilities.registry,home)
   }
   async close() {
     this.current?.cancel()
+    await this.active
     await this.capabilities.close()
   }
   async handle(req: IncomingMessage, res: ServerResponse) {
@@ -63,10 +68,20 @@ export class Service {
     }
     const reply = (value: unknown) => res.end(JSON.stringify(value))
     try {
+      await this.builtins.ready
+      if (req.method === 'GET' && req.url === '/api/builtins') return reply(this.builtins.view())
       if (req.method === 'GET' && req.url === '/api/capabilities') return reply(this.capabilities.view())
       check(req.method === 'POST')
       const data = await body(req)
       switch (req.url) {
+        case '/api/builtins':
+          check(!this.changing, 'Another configuration change is in progress.')
+          this.changing = true
+          try {
+            this.current?.cancel()
+            await this.active
+            return reply(await this.builtins.change(data))
+          } finally { this.changing = false }
         case '/api/capabilities':
           check(!this.changing, 'Another configuration change is in progress.')
           check(!this.current || !['save','remove','connect','test','reconnect'].includes(data.action),
@@ -111,20 +126,27 @@ export class Service {
     const allowed = mode !== 'disabled' && (mode === 'enabled' || !model.supported || model.supported.includes('tools'))
     const choice = model.supported?.includes('tool_choice') ? 'auto' : undefined
     const history: InputMessage[] = []
-    for (const { role, content, runId } of data.history) {
+    let priorLocal = false
+    for (const { role, content, runId, localData } of data.history) {
       check((role === 'assistant' || role === 'user') && typeof content === 'string')
-      const record = allowed && role === 'assistant' && runId && this.journal.find(runId)
-      if (record && record.scope === scope && this.capabilities.registry.available().length) {
+      const record = role === 'assistant' && runId ? this.journal.find(runId) : undefined
+      if (localData || record?.run.localData) {
+        priorLocal = true
+        check(record?.scope === scope || ['127.0.0.1','[::1]'].includes(new URL(dest.url).hostname),
+          'This conversation contains local tool data. Start a new chat before switching providers or using expired history.')
+      }
+      if (allowed && record && record.scope === scope && this.capabilities.registry.available().length) {
         history.push(...record.exchanges)
       }
       if (content) history.push({role, content})
     }
     check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
     res.setHeader('Content-Type', 'application/x-ndjson')
+    const secrets = [dest.key, ...this.capabilities.secrets(), ...this.builtins.secrets()].filter(Boolean)
     const agent = this.current = new Agent({
       id, provider, model: model.id, history, prompt, useTools: allowed,
       registry: this.capabilities.registry, limits: this.capabilities.state.limits,
-      secrets: [dest.key, ...this.capabilities.secrets()].filter(Boolean),
+      secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal),
       infer: (messages, tools, signal, update) => openAI.complete({
         ...dest, messages, tools, generation, signal, model, toolChoice: choice,
       }, update),
@@ -137,8 +159,9 @@ export class Service {
         }
       },
     })
+    if (priorLocal) agent.run.localData = true
     res.on('close', () => { if (!res.writableEnded) agent.cancel() })
-    try { await agent.start(); res.end() }
-    finally { this.current = undefined }
+    try { this.active=agent.start(); await this.active; res.end() }
+    finally { this.current = undefined; this.active = undefined }
   }
 }

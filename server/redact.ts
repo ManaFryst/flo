@@ -7,7 +7,9 @@ export function scrub(value: string, secrets: string[]) {
     // matching value, but preserve unrelated numbers, IDs and tool names.
     if (s.length >= 4 || text === s) text = text.replaceAll(s, '[redacted]')
   }
-  return text.replace(/\bBearer\s+[\w.:+/=-]+/gi, 'Bearer [redacted]')
+  return text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/gi,'[redacted]')
+    .replace(/\b(?:sk-(?:proj-)?[\w-]{16,}|gh[pousr]_[\w]{20,}|github_pat_[\w_]{20,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})\b/g,'[redacted]')
+    .replace(/\bBearer\s+[\w.:+/=-]+/gi, 'Bearer [redacted]')
     .replace(/((?:password|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[redacted]')
 }
 

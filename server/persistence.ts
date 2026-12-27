@@ -101,6 +101,7 @@ export class Journal {
         delete record.pendingBatch
       }
       for (const trace of run.steps.flatMap(step => step.traces)) {
+        if (trace.execution?.state === 'running') trace.execution.state = 'interrupted'
         if (['running','awaiting_approval'].includes(trace.status)) {
           trace.status = 'cancelled'
           delete trace.approval

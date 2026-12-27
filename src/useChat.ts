@@ -99,7 +99,8 @@ export function useChat(settings: Settings) {
         url: provider.url, key: credentials.read(provider.id, provider.url),
         model: provider.models.find(m => m.id === provider.model) ?? { id: provider.model },
         generation: settings.generation, prompt: settings.prompt.enabled ? settings.prompt.text : '',
-        history: history.map(m => ({ role: m.role, content: m.content, runId: m.role === 'assistant' ? m.run?.id : undefined })),
+        history: history.map(m => ({ role: m.role, content: m.content,
+          ...(m.role === 'assistant' ? {runId:m.run?.id, localData:m.run?.localData} : {}) })),
       }, request.signal)
       const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
       let buffer = ''

@@ -8,6 +8,11 @@ import { check } from './persistence.ts'
 
 export type ToolSpec = {name: string; description?: string; inputSchema: Record<string, unknown>}
 export type Invoke = (name: string, args: Record<string, unknown>, signal: AbortSignal, timeoutMs: number) => Promise<unknown>
+export type Prepared = {
+  onceOnly?: boolean
+  policy?: string
+  invoke: Invoke
+}
 export type Registered = ToolView & {
   name: string; source: 'mcp' | 'builtin'; serverId: string; server: string
   valid: (args: unknown) => boolean; invoke: Invoke; version: string
@@ -49,7 +54,8 @@ export class Registry {
       check(typeof spec.name === 'string' && spec.name.length > 0 && spec.name.length <= 512 && !names.has(spec.name), 'Duplicate or invalid tool name.')
       names.add(spec.name)
       const id = serverId + ':' + hash(spec.name)
-      const name = `${source}_${spec.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34)}_${hash(id).slice(0, 20)}`
+      const name = source === 'builtin' && serverId.startsWith('native:')
+        ? spec.name : `${source}_${spec.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34)}_${hash(id).slice(0, 20)}`
       check(!this.entries.has(name) && !tools.some(t => t.name === name), 'Tool name collision.')
       const version = hash(spec)
       const prior = this.grants[id]
@@ -86,10 +92,10 @@ export class Registry {
   definition(t: Registered): Definition {
     return { type: 'function', function: { name: t.name, description: `${t.server}: ${t.description}`, parameters: t.inputSchema } }
   }
-  dispatch(t: Registered, args: Record<string,unknown>, approved: boolean, signal: AbortSignal, timeoutMs: number) {
+  dispatch(t: Registered, args: Record<string,unknown>, approved: boolean, signal: AbortSignal, timeoutMs: number, prepared?: Prepared) {
     signal.throwIfAborted()
     check(this.entries.get(t.name) === t && t.enabled && !t.error && t.valid(args)
       && (t.permission === 'allow' || (approved && t.permission === 'ask')), 'Permission or definition changed.')
-    return t.invoke(t.originalName, args, signal, timeoutMs)
+    return (prepared?.invoke ?? t.invoke)(t.originalName, args, signal, timeoutMs)
   }
 }

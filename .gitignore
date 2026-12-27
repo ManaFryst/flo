@@ -71,6 +71,8 @@ mcp*.yml
 data/
 runtime/
 servers.json*
+builtins.json*
+__pycache__/
 runs.json*
 settings.json*
 history.json*

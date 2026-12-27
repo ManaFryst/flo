@@ -1,0 +1,265 @@
+import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
+import { commandArgs, groupIsEmpty, limits, managerEnv, maxTimeoutMs, prepareMounts, serviceArgs, verifyService, version } from './sandbox-linux.ts'
+
+type Stream = 'stdout' | 'stderr'
+type SandboxOptions = {
+  root: string
+  cwd: string
+  command: string
+  readOnly: boolean
+  timeoutMs: number
+  signal: AbortSignal
+  onOutput: (stream: Stream, text: string) => void
+}
+
+type Result = { exitCode: number | null; timedOut: boolean; truncated: boolean }
+const outputLimit = 256 * 1024
+const startupTimeout = 5_000
+const cleanupTimeout = 7_000
+
+let mounting: ReturnType<typeof prepareMounts> | undefined
+let cleanupUnverified = false
+
+export class SandboxCleanupError extends Error {
+  constructor() {
+    super('Sandbox cleanup could not be verified. Further commands are disabled until Flo restarts.')
+    this.name = 'SandboxCleanupError'
+  }
+}
+
+function systemMounts() {
+  mounting ??= prepareMounts().catch(error => {
+    mounting = undefined
+    if (error instanceof Error && !('code' in error)) throw error
+    throw new Error('The required system tools and libraries are unavailable.')
+  })
+  return mounting
+}
+
+function controlUnit(args: string[]) {
+  return new Promise<string | null>(resolve => {
+    execFile('/usr/bin/systemctl', ['--user', ...args], {
+      env: managerEnv, cwd: '/', timeout: 4000, killSignal: 'SIGKILL',
+    }, (error, stdout) => resolve(error ? null : stdout))
+  })
+}
+
+async function verifyTeardown(unit: string, group?: string) {
+  // The kernel's cgroup state is authoritative once we know the service path.
+  if (group) return groupIsEmpty(group)
+  const status = await controlUnit(['show', '--property=ActiveState,ControlGroup', unit])
+  return status != null && /^ActiveState=(?:inactive|failed)$/m.test(status) && /^ControlGroup=$/m.test(status)
+}
+
+export async function sandbox(options: SandboxOptions): Promise<Result> {
+  const { command, readOnly, signal, onOutput, timeoutMs } = options
+  if (cleanupUnverified) throw new SandboxCleanupError()
+  if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
+  const cwd = options.cwd || '.'
+  if (!isAbsolute(options.root) || isAbsolute(cwd) || cwd.split('/').includes('..')) {
+    throw new Error('Sandbox cwd must be relative to its snapshot.')
+  }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
+      || command.includes('\0') || Buffer.byteLength(command) > 96 * 1024) {
+    throw new Error('Sandbox command or timeout exceeds the supported limits.')
+  }
+
+  const [mounts, { root, workspaceCwd }] = await Promise.all([
+    systemMounts(),
+    (async () => {
+      try {
+        const root = await realpath(options.root)
+        const path = await realpath(resolve(root, cwd))
+        const rel = relative(root, path)
+        if (root === '/' || rel === '..' || rel.startsWith('../') || !(await stat(path)).isDirectory()) throw new Error()
+        return { root, workspaceCwd: rel ? `/workspace/${rel}` : '/workspace' }
+      } catch {
+        throw new Error('Sandbox snapshot or working directory is invalid.')
+      }
+    })(),
+  ])
+  if (cleanupUnverified) throw new SandboxCleanupError()
+  if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
+
+  const id = randomUUID()
+  const unit = `flo-sandbox-${id}.service`
+  const marker = `flo-command-${id}`
+  const argv = commandArgs(mounts, root, workspaceCwd, command, readOnly, marker)
+  const input = `${argv.join('\0')}\0${id}\0`
+
+  return new Promise<Result>((resolve, reject) => {
+    const child = spawn('/usr/bin/systemd-run', serviceArgs(unit, timeoutMs, id), {
+      env: managerEnv, cwd: '/', stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const decoders = { stdout: new StringDecoder(), stderr: new StringDecoder() }
+    let state: 'gate' | 'verifying' | 'helper' | 'command' = 'gate'
+    let group: string | undefined
+    let header = ''
+    let stderrHeader = Buffer.alloc(0)
+    let stderrReady = false
+    const boundary = Buffer.from(`${marker}\n`)
+    let remaining = outputLimit
+    let truncated = false
+    let stopped = false
+    let timedOut = false
+    let failure: Error | undefined
+    let cleanup: NodeJS.Timeout | undefined
+    let stopping: Promise<string | null> | undefined
+    let timer = setTimeout(() => fail('Sandbox startup timed out.'), startupTimeout)
+
+    function unverified() {
+      cleanupUnverified = true
+      reject(new SandboxCleanupError())
+    }
+
+    function fail(message: string) {
+      failure = new Error(message)
+      stop()
+    }
+
+    function stop() {
+      if (stopped) return
+      stopped = true
+      clearTimeout(timer)
+      child.stdin.destroy()
+      stopping = controlUnit(['stop', unit])
+      // Never report a usable snapshot if the manager did not complete the unit.
+      cleanup = setTimeout(() => {
+        child.kill('SIGKILL')
+        child.stdout.destroy()
+        child.stderr.destroy()
+        signal.removeEventListener('abort', stop)
+        unverified()
+      }, cleanupTimeout)
+    }
+
+    function output(stream: Stream, data: Buffer) {
+      if (stopped) return
+      const accepted = data.subarray(0, remaining)
+      remaining -= accepted.length
+      truncated ||= accepted.length !== data.length
+      const text = decoders[stream].write(accepted)
+      if (text) {
+        try { onOutput(stream, text) } catch { fail('Sandbox output callback failed.') }
+      }
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (state === 'command') return output('stdout', chunk)
+      if (stopped) return
+      const eol = chunk.indexOf(10)
+      const line = eol < 0 ? chunk : chunk.subarray(0, eol)
+      if (header.length + line.length > 80) return fail('Unexpected sandbox launcher response.')
+      header += line.toString('ascii')
+      if (eol < 0) return
+
+      if (state === 'gate') {
+        const pid = header
+        header = ''
+        state = 'verifying'
+        void verifyService(pid, unit).then(path => {
+          if (stopped) return
+          group = path
+          state = 'helper'
+          child.stdin.end(input)
+        }, () => {
+          if (!stopped) fail('Sandbox resource limits could not be verified.')
+        })
+      } else if (state === 'helper' && header === marker) {
+        state = 'command'
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          timedOut = true
+          stop()
+        }, timeoutMs)
+        output('stdout', chunk.subarray(eol + 1))
+      } else {
+        fail('Sandbox helper did not confirm startup.')
+      }
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      // Startup diagnostics can contain host paths. Only pass through workload output.
+      if (stopped) return
+      if (stderrReady) return output('stderr', chunk)
+      const bytes = Buffer.concat([stderrHeader, chunk])
+      const offset = bytes.indexOf(boundary)
+      if (offset < 0) {
+        stderrHeader = bytes.subarray(Math.max(0, bytes.length - boundary.length + 1))
+        return
+      }
+      stderrReady = true
+      output('stderr', bytes.subarray(offset + boundary.length))
+    })
+    child.stdin.on('error', () => {
+      if (!stopped) fail('Sandbox launcher closed its input early.')
+    })
+    child.on('error', () => {
+      if (!stopped) fail('The user systemd sandbox launcher is unavailable.')
+    })
+    child.on('close', async code => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      await stopping
+      if ((group || stopped) && !await verifyTeardown(unit, group)) {
+        await controlUnit(['stop', unit])
+        if (!await verifyTeardown(unit, group)) {
+          clearTimeout(cleanup)
+          return unverified()
+        }
+      }
+      clearTimeout(cleanup)
+      if (!stopped && !truncated && state === 'command') {
+        for (const stream of ['stdout', 'stderr'] as const) {
+          const tail = decoders[stream].end()
+          if (!tail) continue
+          try { onOutput(stream, tail) } catch { failure = new Error('Sandbox output callback failed.') }
+        }
+      }
+      if (!failure && !stopped && state !== 'command') {
+        failure = new Error('Sandbox did not start. Check systemd, unprivileged Bubblewrap and the pinned standalone Codex CLI.')
+      }
+      if (failure) reject(failure)
+      else resolve({ exitCode: stopped ? null : code, timedOut, truncated })
+    })
+    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
+  })
+}
+
+export async function probeSandbox(): Promise<{ available: boolean; detail: string; version: string; limits: string }> {
+  let root: string | undefined
+  try {
+    root = await mkdtemp('/tmp/flo-sandbox-probe-')
+    await writeFile(`${root}/probe`, 'flo\n')
+    let output = ''
+    const result = await sandbox({
+      root, cwd: '.', readOnly: true, timeoutMs: 1000, signal: new AbortController().signal,
+      command: `
+        [[ $PWD == /workspace && $HOME == /nonexistent && ! -e /proc && ! -e /run && ! -e /home && $(cat probe) == flo ]] || exit 1
+        python3 -I -S -B - <<'PY'
+import errno
+import socket
+try:
+    socket.socket()
+except OSError as error:
+    if error.errno != errno.EPERM:
+        raise
+else:
+    raise RuntimeError("Creating an IP socket must be denied")
+print("ready")
+PY`,
+      onOutput: (stream, text) => { if (stream === 'stdout') output += text },
+    })
+    if (result.exitCode !== 0 || output !== 'ready\n') throw new Error('The sandbox self-test did not pass.')
+    return { available: true, detail: 'Codex seccomp, Bubblewrap isolation and systemd resource limits are active.', version, limits }
+  } catch (error) {
+    const detail = error instanceof Error && !('code' in error) ? error.message : 'Could not prepare the sandbox self-test.'
+    return { available: false, detail, version, limits }
+  } finally {
+    if (root) await rm(root, { recursive: true, force: true }).catch(() => {})
+  }
+}

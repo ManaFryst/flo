@@ -7,7 +7,9 @@ import './style.css'
 import './workspace.css'
 import { clamp, frameMs, mouthFrame, position, sample, useClock, useReducedMotion } from './motion'
 import { question, installation } from './chat'
-import { defaults, type View } from './domain'
+import { defaults, type Provider, type View } from './domain'
+import { remoteMode, RemotePair } from './Remote'
+import { api } from './api'
 import { useStored } from './storage'
 import { useChat } from './useChat'
 import { PromptEditor, SettingsView } from './Settings'
@@ -22,14 +24,18 @@ const framed = demo || location.pathname === '/presentation'
 const example = [{ text: question, answer: installation, sent: 87 }]
 const clock = () => performance.now() / frameMs
 
-function App() {
+function App({shared}:{shared?:Provider[]}) {
   const reduced = useReducedMotion()
   const input = useRef<HTMLTextAreaElement>(null)
   const [origin] = useState(clock)
   const [start, setStart] = useState<number | null>(null)
   const [exit, setExit] = useState<{ time: number; from: number } | null>(null)
   const [view, setView] = useState<View>('chat')
-  const [settings, update, failed] = useStored('settings', () => defaults)
+  const [stored, update, failed] = useStored('settings', () => defaults)
+  const settings=shared ? {...stored,providers:shared.map(p=>{
+    const choice=stored.providers.find(item=>item.id===p.id)?.model
+    return choice && p.models.some(m=>m.id===choice)?{...p,model:choice}:p
+  })} : stored
   const chat = useChat(settings)
   const [until, setUntil] = useState(0)
   const tick = useClock(demo || until > clock())
@@ -116,4 +122,12 @@ function App() {
   </div>
 }
 
-document.fonts.ready.then(() => createRoot(document.getElementById('root')!).render(<App/>))
+document.fonts.ready.then(async () => {
+  const root=createRoot(document.getElementById('root')!)
+  if(remoteMode()==='pair') return root.render(<RemotePair/>)
+  if(remoteMode()==='paired') {
+    try {return root.render(<App shared={await api<Provider[]>('providers')}/>)}
+    catch {return root.render(<main><button onClick={()=>location.reload()}>Connection lost. Reload Flo</button></main>)}
+  }
+  root.render(<App/>)
+})

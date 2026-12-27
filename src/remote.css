@@ -1,0 +1,66 @@
+.sheet .remote-tabs {
+  display: flex;
+  gap: 1.5em;
+  margin: -1em 0 1.5em;
+  border-bottom: 1px solid #292929;
+}
+.remote-tabs button { color: #aaa }
+.remote-tabs button[aria-pressed=true] { color: white; border-bottom: 1px solid }
+.remote-heading, .remote-actions, .remote-address {
+  display: flex;
+  align-items: center;
+  gap: .35em 1.2em;
+  flex-wrap: wrap;
+}
+.remote-heading { justify-content: space-between }
+.sheet .remote-heading h3 { margin: 0 }
+.remote-admin code { font: inherit }
+.remote-admin { overflow-wrap: anywhere }
+.remote-notice, .remote-address { margin-top: .65em }
+.remote-heading.remote-notice { border-block: 1px solid #555 }
+.remote-address > div { min-width: 0; flex: 1 1 12em }
+.remote-address svg { display: block }
+.remote-device, .remote-shared {
+  border-bottom: 1px solid #292929;
+  padding: .65em 0;
+}
+.remote-device {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: .25em 1.5em;
+}
+.sheet .remote-device label { border: 0; gap: .45em }
+.sheet .remote-admin input[type=number] { width: 8em; text-align: right }
+.remote-admin select {
+  min-width: 0;
+  max-width: 64%;
+  font: inherit;
+  color: inherit;
+  background: #111;
+  border: 1px solid #444;
+  padding: .25em;
+}
+.remote-error { color: #ffb6ad }
+.remote-pair {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  font-size: 16px;
+  padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+    max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+}
+.remote-pair-panel { width: min(100%, 30em) }
+.remote-face, .remote-pair h1 { margin: 0 }
+.remote-pair p:not(.remote-face) { font-weight: 400 }
+.remote-pair label { display: block }
+.remote-pair input {
+  display: block;
+  width: 100%;
+  padding: .45em 0;
+  border-bottom: 1px solid #777;
+}
+.remote-pair button { position: relative }
+.remote-pair form button::after { content: none }

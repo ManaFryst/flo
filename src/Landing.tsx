@@ -71,7 +71,7 @@ export function Landing({ p, active, toggle, open, hover, mouth, speaking }: Pro
     {p < 12 && <div className="landing" inert={active}>
       <Headline p={p}/>
       <nav style={slide}>
-        <button onClick={() => open('capabilities')} style={mask(0,[Math.max(0, removed - 19) * 12 / 11],true)}>Capabilities</button>
+        {!document.querySelector('meta[name="flo-remote"]') && <button onClick={() => open('capabilities')} style={mask(0,[Math.max(0, removed - 19) * 12 / 11],true)}>Capabilities</button>}
         <button onClick={() => open('prompt')} style={mask(0,[Math.max(0, removed - 8) * 13 / 11],true)}>System Prompt</button>
         <button onClick={() => open('settings')} style={mask(0,[removed],true)}>Settings</button>
       </nav>

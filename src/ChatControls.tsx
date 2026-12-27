@@ -48,10 +48,10 @@ export function ChatControls({ chat, settings, update, configure, focus }: Live)
             choose(p.model)
           }} aria-pressed={p.id === provider.id}>{p.name}</button>
           {p.id === provider.id && <>
-            <div className="tools">
+            {p.url && <div className="tools">
               <ModelInput provider={{ ...p, model }} select={choose}/>
               <button disabled={!model.trim()} onClick={() => select(p.id, model.trim())}>Use model</button>
-            </div>
+            </div>}
             <div className="ids">
               {p.models.map(m => <button key={m.id} onClick={() => select(p.id, m.id)}>{m.id}</button>)}
             </div>

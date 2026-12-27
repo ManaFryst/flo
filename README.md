@@ -1,6 +1,8 @@
-# Flo v0.3.0 — The Workspace Update
+# Flo v0.3.1 — Remote Access
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
+
+**Remote access is off by default.** To use a trusted device on your tailnet, build the app and open **Settings → Remote** on the host. Review [setup, device approvals, certificate disclosure and limitations](REMOTE.md) before enabling. Share only the models you want to use. Inference still runs through the host. Conversations stay in each browser. Remote commands and MCP are unavailable.
 
 ## Architecture
 
@@ -10,6 +12,7 @@ The React interface sends requests to the local Node service and consumes newlin
 | --- | --- |
 | `src/useChat.ts`, `src/Execution.tsx` | Conversation state, approvals, traces and inspector |
 | `server/service.ts`, `server/agent.ts` | Request boundaries, context, cancellation and execution limits |
+| `server/remote.ts`, `server/remoteAccess.ts`, `server/tailnet.ts` | Private Serve gateway, device pairing, shared models and live identity checks |
 | `src/provider.ts` | OpenAI-compatible discovery, streaming and native function calls |
 | `server/registry.ts`, `server/capabilities.ts` | Tool identities, schema validation, permissions and server configuration |
 | `server/mcp.ts`, `server/network.ts` | MCP transports and destination validation |
@@ -103,10 +106,10 @@ Expand trace arguments and results for plain-text inspection and copying. Text a
 
 ## Storage and isolation
 
-- Browser `localStorage` holds settings, threads, assistant output, reasoning and traces. Provider keys are URL-bound in tab `sessionStorage` and sent to the local service for individual requests. Browser quotas apply; tabs do not synchronize edits.
+- Browser `localStorage` holds settings, threads, assistant output, reasoning and traces. Provider keys are URL-bound in tab `sessionStorage` and sent to the local service for individual requests. Explicitly sharing a provider saves a separate host copy of its key. Browser quotas apply; tabs do not synchronize edits.
 - `~/.local/share/flo` holds private JSON files for server settings, MCP credentials, grants, limits and the execution journal. Unix directory mode `0700`, files `0600`; **no encryption at rest**. The journal retains up to 40 recent runs with an approximately 8 MB budget. Interrupted runs are marked on restart and never replayed. Clearing browser data does not erase these files.
 - Stop the older service before upgrading. On first default startup Flo copies and verifies `~/.local/share/yaz` into a private staging directory, then publishes the snapshot under `~/.local/share/flo`. The original remains intact. A completion marker prevents repeat imports. If both directories already exist without that marker, startup stops. Back up both and choose the intended directory explicitly. `FLO_DATA_DIR` takes priority over the legacy `YAZ_DATA_DIR`; either bypasses migration. To recover the original snapshot, stop Flo and point the override at a private copy of the original directory outside the project. Keep the same browser origin and profile for existing chats and settings.
-- Only use a trusted local profile and OS account. Requests require the loopback host, browser same-origin metadata and a custom header. These checks protect against cross-origin web requests; they do not authenticate local processes. Configured tools and servers must be trusted to handle their own inputs, schemas and credentials safely.
+- Only use a trusted local profile and OS account. Administrative API requests require the loopback host, browser same-origin metadata and a custom header. These checks protect against cross-origin web requests; they do not authenticate local processes. Configured tools and servers must be trusted to handle their own inputs, schemas and credentials safely.
 - Chat supports GFM, math, highlighting, reasoning and isolated previews. Ordinary HTML is disabled. **View** explicitly opens selected code in nested opaque sandbox frames with restricted networking. Remote Markdown images require a click. Browser isolation provides no CPU quota.
 
 ## Verification

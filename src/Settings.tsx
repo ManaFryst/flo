@@ -4,6 +4,7 @@ import { describe, normalizeUrl } from './provider'
 import { endpoint } from './api'
 import { credentials } from './storage'
 import { WebSearchSettings } from './Builtins'
+import { RemoteAdmin, RemoteSettings, remoteMode } from './Remote'
 
 export type Preferences = { settings: Settings; update: (next: Settings) => void }
 
@@ -140,26 +141,36 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
 
 export function SettingsView({ settings, update }: Preferences) {
   const [editor, edit] = useState<Provider>()
+  const [tab, selectTab] = useState<'general' | 'remote'>('general')
   const active = selectedProvider(settings)
   const sheet = useRef<HTMLDivElement>(null)
-  useEffect(() => { sheet.current!.scrollTop = 0 }, [editor])
+  useEffect(() => { if (sheet.current) sheet.current.scrollTop = 0 }, [editor, tab])
+  if (remoteMode() === 'paired') {
+    return <RemoteSettings><Generation {...{ settings, update }}/></RemoteSettings>
+  }
   return <div className="sheet" ref={sheet}>
     {editor ? <ProviderEditor {...{ settings, update }} initial={editor} close={() => edit(undefined)}/> : <>
       <h2>Settings</h2>
-      <section>
-        <h3>Providers</h3>
-        {settings.providers.map(p => <div className="provider" key={p.id}>
-          <div>{p.name}<small>{p.model || 'No model selected'}</small></div>
-          {!p.enabled ? <small>Disabled</small> : active?.id === p.id ? <small>Default</small>
-            : <button onClick={() => update({ ...settings, selected: p.id })}>Set default</button>}
-          <button onClick={() => edit(p)}>Edit</button>
-        </div>)}
-        <button onClick={() => edit({ id: crypto.randomUUID(), name: '', url: '', enabled: true, models: [], model: '' })}>
-          + Add provider
-        </button>
-      </section>
-      <WebSearchSettings/>
-      <Generation {...{ settings, update }}/>
+      <div className="remote-tabs" role="group" aria-label="Settings sections">
+        <button aria-pressed={tab === 'general'} onClick={() => selectTab('general')}>General</button>
+        <button aria-pressed={tab === 'remote'} onClick={() => selectTab('remote')}>Remote</button>
+      </div>
+      {tab === 'remote' ? <RemoteAdmin providers={settings.providers}/> : <>
+        <section>
+          <h3>Providers</h3>
+          {settings.providers.map(p => <div className="provider" key={p.id}>
+            <div>{p.name}<small>{p.model || 'No model selected'}</small></div>
+            {!p.enabled ? <small>Disabled</small> : active?.id === p.id ? <small>Default</small>
+              : <button onClick={() => update({ ...settings, selected: p.id })}>Set default</button>}
+            <button onClick={() => edit(p)}>Edit</button>
+          </div>)}
+          <button onClick={() => edit({ id: crypto.randomUUID(), name: '', url: '', enabled: true, models: [], model: '' })}>
+            + Add provider
+          </button>
+        </section>
+        <WebSearchSettings/>
+        <Generation {...{ settings, update }}/>
+      </>}
     </>}
   </div>
 }

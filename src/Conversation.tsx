@@ -63,9 +63,9 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
   const time = reduced || turns.length || chat?.current.messages.length ? 100 : age
   const lastAge = age - (turns.at(-1)?.sent ?? 0)
   const busy = chat?.busy ?? (!reduced && turns.length > 0 && lastAge < 34)
+  const missingModel = !!live && !chat?.provider?.model
   function submit() {
-    if (busy || disabled || !draft.trim()) return
-    if (live && !chat?.provider?.model) return live.configure()
+    if (busy || disabled || missingModel || !draft.trim()) return
     send()
   }
 
@@ -125,18 +125,23 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
       </div>
     </div>
     {chat?.editing && <div className="editing">Editing replaces later messages. <button onClick={() => chat.startEdit()}>Cancel</button></div>}
+    {missingModel && draft.trim() && <div className="editing" role="status">
+      {live?.refreshModels ? 'Share a model on the host in Settings → Remote, then tap Refresh models.'
+        : chat?.provider ? 'Choose a model above to send.' : 'Configure a provider above to send.'}
+    </div>}
     <form onSubmit={event => { event.preventDefault(); submit() }}>
-      <textarea rows={1} ref={input} value={draft} placeholder="Message" aria-label="Message"
+      <textarea rows={1} ref={input} value={draft} placeholder="Message" aria-label="Message" enterKeyHint="enter"
         style={p < 10 ? { clipPath: `inset(0 calc(100% - ${sample(p,[0,0,0,1,2,3,4,5,6,7,8]) * .6}em) 0 0)` } : undefined}
         onChange={e => change(e.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing &&
+              !window.matchMedia('(pointer: coarse)').matches) {
             event.preventDefault()
             submit()
           }
         }}/>
       {chat?.busy ? <button type="button" onClick={chat.stop}>Stop</button> :
-      <button disabled={!draft.trim() || busy} onMouseDown={event => event.preventDefault()}>
+      <button disabled={!draft.trim() || busy || missingModel} onMouseDown={event => event.preventDefault()}>
         <span style={mask(p,[6,6,6,5,4,4,3,2,1,0])}>Send ↑</span>
       </button>}
     </form>

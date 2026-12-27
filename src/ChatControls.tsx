@@ -4,7 +4,7 @@ import { ModelInput, type Preferences } from './Settings'
 import { selectedProvider, type Message } from './domain'
 import { RunInspector } from './Execution'
 
-export type Live = Preferences & { chat: Chat; configure: () => void; focus: () => void }
+export type Live = Preferences & { chat: Chat; configure: () => void; focus: () => void; refreshModels?: () => Promise<void> }
 
 function latestRun(messages: Message[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -13,14 +13,17 @@ function latestRun(messages: Message[]) {
   }
 }
 
-export function ChatControls({ chat, settings, update, configure, focus }: Live) {
+export function ChatControls({ chat, settings, update, configure, focus, refreshModels }: Live) {
   const [panel, set] = useState<'models' | 'history'>()
   const provider = selectedProvider(settings)
   const { current, archive, busy } = chat
   const [model, choose] = useState('')
   const [inspecting, inspect] = useState(false)
   const run = latestRun(current.messages)
-  const modelLabel = provider ? `${provider.name} / ${provider.model || 'Choose model'}` : 'Configure provider'
+  const [refresh, setRefresh] = useState<'loading'|'failed'>()
+  const modelLabel = provider ? `${provider.name} / ${provider.model || 'Choose model'}` :
+    !refreshModels ? 'Configure provider' : refresh === 'loading' ? 'Refreshing…' :
+      refresh === 'failed' ? 'Retry refresh' : 'Refresh models'
   function select(id: string, model: string) {
     update({ ...settings, selected: id, providers: settings.providers.map(p => p.id === id ? { ...p, model } : p) })
     set(undefined)
@@ -28,7 +31,12 @@ export function ChatControls({ chat, settings, update, configure, focus }: Live)
   }
   return <div className="chat-controls">
     <div className="tools">
-      <button className="chat-model" title={modelLabel} disabled={busy} aria-expanded={panel === 'models'} onClick={() => {
+      <button className="chat-model" title={modelLabel} disabled={busy || refresh === 'loading'} aria-expanded={panel === 'models'} onClick={() => {
+        if (!provider && refreshModels) {
+          setRefresh('loading')
+          void refreshModels().then(() => setRefresh(undefined), () => setRefresh('failed'))
+          return
+        }
         if (!provider) return configure()
         choose(provider.model)
         set(panel === 'models' ? undefined : 'models')

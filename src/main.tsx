@@ -24,7 +24,8 @@ const framed = demo || location.pathname === '/presentation'
 const example = [{ text: question, answer: installation, sent: 87 }]
 const clock = () => performance.now() / frameMs
 
-function App({shared}:{shared?:Provider[]}) {
+function App({shared:initialShared}:{shared?:Provider[]}) {
+  const [shared, setShared] = useState(initialShared)
   const reduced = useReducedMotion()
   const input = useRef<HTMLTextAreaElement>(null)
   const [origin] = useState(clock)
@@ -73,7 +74,8 @@ function App({shared}:{shared?:Provider[]}) {
   }
 
   const focus = useCallback(() => input.current?.focus({ preventScroll: true }), [])
-  const live = { chat, settings, update, focus, configure: () => setView('settings') }
+  const live = { chat, settings, update, focus, configure: () => setView('settings'),
+    refreshModels: shared ? async () => setShared(await api<Provider[]>('providers')) : undefined }
   const progress = clamp((p - 5) / 7)
   const latest = chat.current.messages.at(-1)
   const speaking = latest?.role === 'assistant' && ['thinking', 'writing'].includes(latest.status)

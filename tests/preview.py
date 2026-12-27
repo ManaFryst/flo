@@ -27,6 +27,15 @@ with sync_playwright() as playwright:
         page.get_by_text("Refresh", exact=True).click()
         expect(frame.get_by_text("Running")).to_be_visible()
 
+    frame = preview(page, """<p>Checking</p><script>
+      let isolated = 0;
+      try { void document.cookie } catch { isolated++ }
+      try { void top.document } catch { isolated++ }
+      try { void sessionStorage.length } catch { isolated++ }
+      document.querySelector('p').textContent = isolated === 3 ? 'Isolated' : 'Unsafe'
+    </script>""")
+    expect(frame.get_by_text("Isolated", exact=True)).to_be_visible()
+
     frame = preview(page, '<div id="app"></div><script src="https://example.invalid/app.js"></script>')
     expect(frame.get_by_role("status")).to_contain_text("inline JavaScript")
     frame = preview(page, "<script>throw Error('Example failure')</script>")

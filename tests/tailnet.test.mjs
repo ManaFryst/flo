@@ -4,11 +4,12 @@ import { EventEmitter, once } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { identify, inspect, serve } from '../server/tailnet.ts'
+import { identify, inspect, released, serve } from '../server/tailnet.ts'
 
 const host = 'desk.mesh.example'
 const port = 8443
-const socket = '/private/flo/runtime.sock'
+const gateway = 32123
+const target = `http://127.0.0.1:${gateway}`
 const hostPort = `${host}:${port}`
 const peerIP = '100.64.0.12'
 const peerID = 'stable-peer'
@@ -24,7 +25,7 @@ const status = {
 
 const route = {
   TCP:{[port]:{HTTPS:true}},
-  Web:{[hostPort]:{Handlers:{'/':{Proxy:`unix:${socket}`}}}},
+  Web:{[hostPort]:{Handlers:{'/':{Proxy:target}}}},
 }
 const foreground = {Foreground:{session:route}}
 const cliEnv = {PATH:'/usr/bin', LC_ALL:'C'}
@@ -44,7 +45,7 @@ function fixture(t, run, start) {
     })
   })
   t.mock.method(childProcess, 'spawn', (file, args, options) => {
-    assert.equal(file, '/usr/bin/tailscale')
+    assert.equal(file, '/usr/bin/setpriv')
     assert.deepEqual(options.env, cliEnv)
     launches.push(args)
     assert.ok(start, 'A read-only operation attempted to launch Serve.')
@@ -115,9 +116,9 @@ test('verifies only the exact foreground HTTPS mapping and detects port conflict
   let config = null
   fixture(t, ([command]) => command === 'status' ? status : config)
   assert.equal((await inspect(port)).ready, true)
-  assert.equal((await inspect(port, socket)).ready, false)
+  assert.equal((await inspect(port, gateway)).ready, false)
   config = foreground
-  assert.equal((await inspect(port, socket)).ready, true)
+  assert.equal((await inspect(port, gateway)).ready, true)
   assert.equal((await inspect(port)).ready, false)
   for (const conflict of [
     route,
@@ -128,15 +129,23 @@ test('verifies only the exact foreground HTTPS mapping and detects port conflict
     {...foreground, AllowFunnel:{[hostPort]:true}},
     {...foreground, Foreground:{...foreground.Foreground, other:{Foreground:{nested:{AllowFunnel:{[hostPort]:true}}}}}},
     {Foreground:{session:{...route, Web:{[hostPort]:{Handlers:{
-      '/':{Proxy:`unix:${socket}`}, '/extra':{Text:'collision'},
+      '/':{Proxy:target}, '/extra':{Text:'collision'},
     }}}}}},
   ]) {
     config = conflict
-    assert.equal((await inspect(port, socket)).ready, false)
+    assert.equal((await inspect(port, gateway)).ready, false)
     assert.equal((await inspect(port)).ready, false)
   }
   config = foreground
-  assert.equal((await inspect(port, `${socket}.wrong`)).ready, false)
+  assert.equal((await inspect(port, gateway+1)).ready, false)
+  await assert.rejects(serve(port,'http://example.org',assert.fail),/Invalid/)
+})
+
+test('waits for the exact TCP target to disappear without modifying other routes',async t=>{
+  let reads=0
+  const {commands}=fixture(t,()=>++reads===1?foreground:{Web:{other:{Handlers:{'/':{Proxy:'http://127.0.0.1:3000'}}}}})
+  assert.equal(await released(gateway),true)
+  assert.deepEqual(commands,Array(2).fill(['serve','status','--json']))
 })
 
 test('requires a unique exact peer IP and its matching WhoIs Node.StableID', async t => {
@@ -166,8 +175,8 @@ test('launches only the foreground child, checks JSON and stops it idempotently'
     return child
   })
   let exits = 0
-  const stop = await serve(port, socket, () => { exits++ })
-  assert.deepEqual(launches, [['serve',`--https=${port}`,`unix:${socket}`]])
+  const stop = await serve(port, gateway, () => { exits++ })
+  assert.deepEqual(launches, [['--pdeathsig','KILL','/usr/bin/tailscale','serve',`--https=${port}`,target]])
   assert.deepEqual(commands, [['status','--json'], ['serve','status','--json'], ['serve','status','--json']])
   await Promise.all([stop(), stop()])
   assert.deepEqual(child.signals, ['SIGINT'])
@@ -184,7 +193,7 @@ test('reports an unexpected confirmed child exit', async t => {
   })
   const listener = new EventEmitter()
   const exited = once(listener, 'exited')
-  const stop = await serve(port, socket, () => listener.emit('exited'))
+  const stop = await serve(port, gateway, () => listener.emit('exited'))
   child.emit('close')
   await exited
   await stop()
@@ -199,10 +208,10 @@ test('rejects pre-existing listeners and cleans up a newly conflicting fake chil
     child.stdout.write('Press Ctrl+C to exit.')
     return child
   })
-  await assert.rejects(serve(port,socket,assert.fail), /port is already in use/)
+  await assert.rejects(serve(port,gateway,assert.fail), /port is already in use/)
   assert.deepEqual(launches, [])
   config = {}
-  await assert.rejects(serve(port,socket,assert.fail), /configuration conflicts/)
+  await assert.rejects(serve(port,gateway,assert.fail), /configuration conflicts/)
   assert.deepEqual(child.signals, ['SIGINT'])
 })
 
@@ -214,6 +223,6 @@ test('stops a fake child that misses the startup deadline', async t => {
   })
   const child = fakeChild()
   fixture(t, ([command]) => command === 'status' ? status : {}, () => child)
-  await assert.rejects(serve(port,socket,assert.fail), /did not start/)
+  await assert.rejects(serve(port,gateway,assert.fail), /did not start/)
   assert.deepEqual(child.signals, ['SIGINT'])
 })

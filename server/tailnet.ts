@@ -1,6 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
 import { isIP } from 'node:net'
-import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { check, PublicError } from './persistence.ts'
 
@@ -63,8 +62,20 @@ function validPort(port: number) {
   check(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid Tailscale Serve port.')
 }
 
-function validSocket(socket: string) {
-  check(isAbsolute(socket) && !!text(socket), 'Invalid Tailscale Serve socket.')
+function target(gateway: number) {
+  validPort(gateway)
+  return `http://127.0.0.1:${gateway}`
+}
+
+// Child exit and tailscaled removing the foreground session are asynchronous.
+// Do not release the listener to another process while it is still a target.
+export async function released(gateway:number) {
+  for(let i=0;i<10;i++) {
+    const config=await json(['serve','status','--json'])
+    if((config===null || record(config)) && !JSON.stringify(config).includes(`"${target(gateway)}"`)) return true
+    await delay(100)
+  }
+  return false
 }
 
 async function readNetwork() {
@@ -109,7 +120,7 @@ async function readNetwork() {
 
 type Mapping = 'free' | 'active' | 'conflict'
 
-function mapping(value: unknown, port: number, dns: string, socket?: string): Mapping {
+function mapping(value: unknown, port: number, dns: string, gateway?: number): Mapping {
   if (value === null) return 'free'
   const hostPort = `${dns}:${port}`
   const isOnPort = (key: string) => Number(key.slice(key.lastIndexOf(':') + 1)) === port
@@ -134,10 +145,10 @@ function mapping(value: unknown, port: number, dns: string, socket?: string): Ma
       const listener = record(tcp[port])
       const handlers = record(record(web[hostPort])?.Handlers)
       const root = record(handlers?.['/'])
-      if (active || depth !== 1 || !socket || tcpPorts.length !== 1 || webHosts.length !== 1
+      if (active || depth !== 1 || !gateway || tcpPorts.length !== 1 || webHosts.length !== 1
         || listener?.HTTPS !== true || Object.keys(listener).length !== 1
         || !handlers || Object.keys(handlers).length !== 1
-        || root?.Proxy !== `unix:${socket}` || Object.keys(root).length !== 1) return 'conflict'
+        || root?.Proxy !== target(gateway) || Object.keys(root).length !== 1) return 'conflict'
       active = true
     }
     for (const value of Object.values(foreground)) pending.push({value, depth:depth + 1})
@@ -145,13 +156,13 @@ function mapping(value: unknown, port: number, dns: string, socket?: string): Ma
   return active ? 'active' : 'free'
 }
 
-async function readMapping(port: number, dns: string, socket?: string, timeout?: number) {
-  return mapping(await json(['serve','status','--json'], timeout), port, dns, socket)
+async function readMapping(port: number, dns: string, gateway?: number, timeout?: number) {
+  return mapping(await json(['serve','status','--json'], timeout), port, dns, gateway)
 }
 
-export async function inspect(port: number, socket?: string): Promise<Network> {
+export async function inspect(port: number, gateway?: number): Promise<Network> {
   validPort(port)
-  if (socket !== undefined) validSocket(socket)
+  if (gateway !== undefined) validPort(gateway)
   const {network, supported, https} = await readNetwork()
   if (!network.connected) return network
   if (!supported) {
@@ -162,13 +173,13 @@ export async function inspect(port: number, socket?: string): Promise<Network> {
     network.status = 'Tailscale HTTPS is unavailable.'
     return network
   }
-  const state = await readMapping(port, network.host, socket).catch(error => {
+  const state = await readMapping(port, network.host, gateway).catch(error => {
     network.status = error instanceof PublicError ? error.message : 'Could not read Tailscale Serve status.'
   })
-  network.ready = state === (socket === undefined ? 'free' : 'active')
+  network.ready = state === (gateway === undefined ? 'free' : 'active')
   if (state === 'conflict') network.status = conflictMessage
   if (state === 'active') network.status = 'Tailscale Serve is running.'
-  if (state === 'free') network.status = socket === undefined ? 'Tailscale Serve is available.' : 'Tailscale Serve is not running.'
+  if (state === 'free') network.status = gateway === undefined ? 'Tailscale Serve is available.' : 'Tailscale Serve is not running.'
   return network
 }
 
@@ -184,9 +195,9 @@ export async function identify(ip: string, network: Network): Promise<string> {
   return peers[0].id
 }
 
-export async function serve(port: number, socket: string, exited: () => void): Promise<() => Promise<void>> {
+export async function serve(port: number, gateway: number, exited: () => void): Promise<() => Promise<void>> {
   validPort(port)
-  validSocket(socket)
+  validPort(gateway)
   const {network, supported, https} = await readNetwork()
   check(network.connected, network.status)
   check(supported, 'This Tailscale version is not supported for Serve.')
@@ -195,7 +206,8 @@ export async function serve(port: number, socket: string, exited: () => void): P
 
   const child = (() => {
     try {
-      return spawn(cli, ['serve',`--https=${port}`,`unix:${socket}`], {
+      // Only set a parent-death signal. No UID, group or capability changes.
+      return spawn('/usr/bin/setpriv', ['--pdeathsig','KILL',cli,'serve',`--https=${port}`,target(gateway)], {
         env:cliEnv, stdio:['ignore','pipe','pipe'],
       })
     } catch { throw new PublicError('Could not start Tailscale Serve.') }
@@ -215,7 +227,8 @@ export async function serve(port: number, socket: string, exited: () => void): P
     child.once('close', finish)
     child.on('error', error => {
       if (child.pid) return
-      failure = cliFailure((error as NodeJS.ErrnoException).code, '', failure)
+      failure = (error as NodeJS.ErrnoException).code==='ENOENT'
+        ? 'Serve requires /usr/bin/setpriv from util-linux.' : 'Could not launch Tailscale Serve.'
       finish()
     })
   })
@@ -251,7 +264,7 @@ export async function serve(port: number, socket: string, exited: () => void): P
     while (!ended && performance.now() < deadline) {
       if (announced) {
         const timeout = Math.max(1, Math.min(commandTimeout, Math.floor(deadline - performance.now())))
-        const state = await readMapping(port, network.host, socket, timeout)
+        const state = await readMapping(port, network.host, gateway, timeout)
         check(state !== 'conflict', 'Tailscale Serve configuration conflicts.')
         if (state === 'active' && !ended && performance.now() < deadline) {
           confirmed = true

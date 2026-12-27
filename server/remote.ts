@@ -1,42 +1,41 @@
-import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
-import { isIP, type Socket } from 'node:net'
-import { spawn } from 'node:child_process'
-import { readFile, mkdtemp, rm, chmod } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as listenTCP, isIP, type Socket, type Server } from 'node:net'
+import { readFile } from 'node:fs/promises'
+import { extname } from 'node:path'
 import type { RemoteView } from '../src/remoteTypes.ts'
 import { check, PublicError, type Files } from './persistence.ts'
 import { Access, cookie, sessionToken } from './remoteAccess.ts'
-import { identify, inspect, serve } from './tailnet.ts'
+import { identify, inspect, released, serve } from './tailnet.ts'
 import { body, type Service } from './service.ts'
 
-// Compare the kernel credentials of our Unix peer with those of the local
-// tailscaled control socket. Never accept a TCP client or trust header identity.
-const credentials = `
-import socket,struct,sys
-def peer(s):
-    return struct.unpack("3i",s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[:2]
-with socket.socket(fileno=3) as source, socket.socket(socket.AF_UNIX) as daemon:
-    daemon.connect("/run/tailscale/tailscaled.sock")
-    pid,uid=peer(daemon)
-    sys.exit(0 if uid==0 and pid>1 and peer(source)==(pid,uid) else 1)
-`
-export function fromDaemon(socket:Socket):Promise<boolean> {
-  const fd=(socket as Socket & {_handle?:{fd?:number}})._handle?.fd
-  if (socket.remoteAddress || typeof fd!=='number' || fd<3) return Promise.resolve(false)
-  return new Promise(resolve=>{
-    const child=spawn('/usr/bin/python3',['-I','-S','-c',credentials],{
-      stdio:['ignore','ignore','ignore',fd],env:{},timeout:2000,killSignal:'SIGKILL',
-    })
-    child.on('error',()=>resolve(false))
-    child.on('close',code=>resolve(code===0))
-  })
+// Linux reports the UID on the *connecting* socket, i.e. the reverse
+// four-tuple. This trusts root-owned local clients, not a particular PID.
+export function rootConnection(table:string,client:number,listener:number) {
+  const endpoint=(port:number)=>`0100007F:${port.toString(16).toUpperCase().padStart(4,'0')}`
+  const source=endpoint(client), destination=endpoint(listener)
+  let matched=false
+  for(const line of table.split('\n')) {
+    if(!line.includes(source)) continue
+    const fields=line.trim().split(/\s+/)
+    if(fields[1]!==source || fields[2]!==destination) continue
+    if(matched || fields[3]!=='01' || fields[7]!=='0' || !/^[1-9]\d*$/.test(fields[9]??'')) return false
+    matched=true
+  }
+  return matched
+}
+
+export async function trustedProxy(socket:Socket) {
+  const {localPort,remotePort}=socket
+  if(!localPort || !remotePort || socket.localAddress!=='127.0.0.1' || socket.remoteAddress!=='127.0.0.1') return false
+  const table=await readFile('/proc/self/net/tcp',{encoding:'utf8',signal:AbortSignal.timeout(1500)})
+  return !socket.destroyed && socket.readyState==='open' && rootConnection(table,remotePort,localPort)
 }
 
 export function ingress(req:IncomingMessage,origin:string) {
   const headers=req.headersDistinct
   const one=(name:string)=>headers[name]?.length===1?headers[name]![0]:undefined
   const ip=one('x-forwarded-for')
-  check(ip && isIP(ip) && !ip.includes('%') && one('host')==='localhost' &&
+  check(ip && isIP(ip) && !ip.includes('%') && one('host')===new URL(origin).host &&
     one('x-forwarded-host')===new URL(origin).host && one('x-forwarded-proto')==='https' &&
     !headers.forwarded && !headers['x-real-ip'] && !headers.upgrade && !headers['tailscale-funnel-request'])
   check(!headers.origin || one('origin')===origin)
@@ -48,15 +47,18 @@ export function ingress(req:IncomingMessage,origin:string) {
 }
 
 const mime:Record<string,string>={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml'}
-const backend={inspect,identify,serve,fromDaemon,asset:(path:string)=>readFile('dist'+path)}
+const backend={inspect,identify,serve,released,trustedProxy,asset:(path:string)=>readFile('dist'+path)}
 type Watch={id:string;token:string;stop:()=>void}
 
 export class Remote {
   private service:Service
   private backend:typeof backend
   private access:Access
-  private socket?:string
+  private gateway?:number
   private server?:Server
+  private clients=new Set<Socket>()
+  private stopping?:Promise<void>
+  private launching?:Promise<()=>Promise<void>>
   private shutdown?:()=>Promise<void>
   private streams=new Set<Watch>()
   private rates=new Map<string,{until:number;count:number}>()
@@ -74,18 +76,28 @@ export class Remote {
     for (const watch of this.streams) if (!id || id===watch.id) watch.stop()
   }
   async stop() {
+    if(this.stopping) return this.stopping
+    this.stopping=this.teardown()
+    try {await this.stopping} finally {this.stopping=undefined}
+  }
+  private async teardown() {
     this.generation++
     this.origin=''
     this.cancel()
-    const server=this.server,shutdown=this.shutdown,path=this.socket
-    this.server=this.shutdown=this.socket=undefined
-    if(server) {server.close();server.closeAllConnections()}
-    try {await shutdown?.()}
-    finally {if(path) await rm(path.slice(0,path.lastIndexOf('/')),{recursive:true,force:true})}
+    for(const socket of this.clients) socket.destroy()
+    if(this.launching) this.shutdown=await this.launching.catch(()=>undefined)
+    await this.shutdown?.()
+    this.shutdown=undefined
+    if(this.gateway && !await this.backend.released(this.gateway).catch(()=>false)) {
+      this.issue='Could not confirm Serve cleanup. Gateway blocked. Check Tailscale and retry.'
+      throw new PublicError(this.issue)
+    }
+    this.server?.close()
+    this.server=this.gateway=undefined
   }
   async close() {
     this.closing=true
-    await this.stop()
+    try {await this.stop()} catch {this.server?.close()}
   }
   async restore() {
     if(!this.access.state.enabled) return
@@ -102,34 +114,52 @@ export class Remote {
     check(net.tailnet===this.access.state.tailnet,'Tailnet changed. Disable and re-enable access to clear old grants.')
     check((await this.backend.asset('/index.html').catch(()=>Buffer.alloc(0))).includes('/assets/'),'Run npm run build before enabling remote access.')
     const epoch=this.generation
-    const dir=await mkdtemp('/tmp/flo-ingress-')
-    const socket=join(dir,'gateway.sock')
-    const server=createServer({maxHeaderSize:16384,requestTimeout:15000,headersTimeout:10000},(req,res)=>{
+    const http=createServer({maxHeaderSize:16384,requestTimeout:15000,headersTimeout:10000},(req,res)=>{
+      req.socket.setTimeout(15000)
       void this.handle(req,res).catch(()=>{
         if (!res.headersSent) res.writeHead(403).end()
         else res.destroy()
       })
     })
+    http.maxRequestsPerSocket=100
+    http.setTimeout(10000)
+    const server=listenTCP({pauseOnConnect:true},socket=>{
+      if(!this.origin || epoch!==this.generation) return socket.destroy()
+      this.clients.add(socket)
+      socket.once('close',()=>this.clients.delete(socket))
+      socket.on('error',()=>socket.destroy())
+      socket.setTimeout(2000,()=>socket.destroy())
+      void this.backend.trustedProxy(socket).then(trusted=>{
+        if(socket.destroyed || epoch!==this.generation) return socket.destroy()
+        if(!trusted) {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+          socket.resume()
+          return
+        }
+        socket.setTimeout(0)
+        http.emit('connection',socket)
+        socket.resume()
+      }).catch(()=>socket.destroy())
+    })
     server.maxConnections=32
-    server.maxRequestsPerSocket=100
-    server.setTimeout(650000)
-    this.socket=socket
     this.server=server
     try {
       check(!this.closing && epoch===this.generation)
       await new Promise<void>((resolve,reject)=>{
         server.once('error',reject)
-        server.listen(socket,resolve)
+        server.listen(0,'127.0.0.1',resolve)
       })
-      await chmod(socket,0o600)
-      const shutdown=await this.backend.serve(port,socket,()=>{
+      const address=server.address()
+      check(address && typeof address!=='string' && address.address==='127.0.0.1' && !this.closing && epoch===this.generation)
+      this.gateway=address.port
+      this.launching=this.backend.serve(port,address.port,()=>{
         if(epoch===this.generation) {
           this.issue='Serve stopped. Check Tailscale and restart remote access.'
           void this.stop().catch(()=>{})
         }
       })
-      if(epoch!==this.generation || this.closing) {await shutdown();throw new PublicError('Serve stopped.')}
-      this.shutdown=shutdown
+      try {this.shutdown=await this.launching} finally {this.launching=undefined}
+      check(epoch===this.generation && !this.closing,'Serve stopped.')
       this.origin=`https://${net.host}:${port}`
       this.issue=''
     } catch(error) {
@@ -169,7 +199,7 @@ export class Remote {
           this.cancel()
           a.save({shares:a.state.shares.filter(x=>x.provider.id!==id)})
         } else {
-          const net=await this.backend.inspect(a.state.port,this.socket)
+          const net=await this.backend.inspect(a.state.port,this.gateway)
           check(net.connected && net.tailnet,net.status)
           if(!a.state.tailnet) a.save({tailnet:net.tailnet})
           check(net.tailnet===a.state.tailnet,'Tailnet changed. Re-enable remote access.')
@@ -179,7 +209,7 @@ export class Remote {
           else throw new PublicError('Unknown remote action.')
         }
       }
-      const net=await this.backend.inspect(a.state.port,this.socket)
+      const net=await this.backend.inspect(a.state.port,this.gateway)
       a.reconcile(net)
       const {revision,port,enabled,devices,tailnet}=a.state
       const same=tailnet===net.tailnet
@@ -196,7 +226,7 @@ export class Remote {
     } finally {this.busy=false}
   }
   private async resolve(ip:string,epoch:number) {
-    const net=await this.backend.inspect(this.access.state.port,this.socket)
+    const net=await this.backend.inspect(this.access.state.port,this.gateway)
     check(net.ready && net.connected && this.origin===`https://${net.host}:${this.access.state.port}`)
     this.access.reconcile(net)
     const id=await this.backend.identify(ip,net)
@@ -211,7 +241,7 @@ export class Remote {
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
     res.setHeader('Content-Security-Policy',"frame-ancestors 'none'; base-uri 'none'; object-src 'none'; connect-src 'self'")
     const epoch=this.generation
-    check(this.origin && await this.backend.fromDaemon(req.socket))
+    check(this.origin)
     const ip=ingress(req,this.origin)
     const now=Date.now()
     for(const [key,item] of this.rates) if(item.until<=now)this.rates.delete(key)
@@ -261,6 +291,7 @@ export class Remote {
       return res.end('{}')
     }
     const request=a.request(data)
+    req.socket.setTimeout(650000)
     const stop=()=>{this.service.cancelRemote(token);res.destroy()}
     const watch={id,token,stop}
     this.streams.add(watch)

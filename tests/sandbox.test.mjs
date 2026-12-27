@@ -71,6 +71,7 @@ test('sandbox mounts a snapshot read-only or writable and keeps UTF-8 output sep
 
 test('distro Python runs unittest with stdlib extensions and no host access', live, async t => {
   const { outer, root } = await fixture(t)
+  await writeFile(join(outer, 'remote.json'), '{"sessions":[]}', {mode:0o600})
   const addr = join(outer, 'host.sock')
   const unix = createServer()
   await new Promise((resolve, reject) => unix.once('error', reject).listen(addr, resolve))
@@ -94,6 +95,7 @@ class Isolation(unittest.TestCase):
         self.assertTrue(ssl.OPENSSL_VERSION)
         self.assertFalse(any("site-packages" in p or "dist-packages" in p for p in sys.path))
         self.assertNotIn("FLO_SANDBOX_HOST_FIXTURE", os.environ)
+        self.assertFalse(os.path.exists(${JSON.stringify(join(outer,'remote.json'))}))
         self.assertEqual(resource.getrlimit(resource.RLIMIT_FSIZE), (16 * 1024 * 1024,) * 2)
         self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE), (128, 128))
         self.assertEqual(resource.getrlimit(resource.RLIMIT_CORE), (0, 0))

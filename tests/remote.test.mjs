@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Files } from '../server/persistence.ts'
 import { Service } from '../server/service.ts'
-import { Remote, fromDaemon } from '../server/remote.ts'
+import { Remote, rootConnection, trustedProxy } from '../server/remote.ts'
 import { Access, sessionToken } from '../server/remoteAccess.ts'
 
 const peer={id:'test-node',name:'Phone',dns:'phone.example.org',os:'Android',ips:['192.0.2.11'],online:true}
@@ -64,12 +64,13 @@ async function gateway(t) {
   const {home,files,net}=fixture(t)
   const service=new Service(files,home)
   await service.builtins.ready
-  let socketPath, trusted=true
+  let gatewayPort, trusted=true
   const adapter={
     inspect:async()=>net,
-    serve:async(port,path)=>{socketPath=path;return async()=>{}},
+    serve:async(port,internal)=>{gatewayPort=internal;return async()=>{}},
+    released:async()=>true,
     identify:async ip=>net.peers.find(p=>p.ips.includes(ip))?.id,
-    fromDaemon:async socket=>trusted || await fromDaemon(socket),
+    trustedProxy:async socket=>trusted || await trustedProxy(socket),
     asset:async()=>Buffer.from('<head></head>/assets/app.js'),
   }
   const remote=service.remote=new Remote(service,files,adapter)
@@ -80,8 +81,8 @@ async function gateway(t) {
   await admin({action:'enable',port:8443})
   function send(path,data,headers={}) {
     return new Promise((resolve,reject)=>{
-      const req=request({socketPath,path,method:data?'POST':'GET',agent:false,headers:{
-        host:'localhost','x-forwarded-host':'flo.example.org:8443','x-forwarded-for':peer.ips[0],
+      const req=request({host:'127.0.0.1',port:gatewayPort,path,method:data?'POST':'GET',agent:false,headers:{
+        host:'flo.example.org:8443','x-forwarded-host':'flo.example.org:8443','x-forwarded-for':peer.ips[0],
         'x-forwarded-proto':'https','sec-fetch-site':'same-origin','x-flo':'1',origin,
         'content-type':'application/json',...headers,
       }},res=>{
@@ -102,9 +103,16 @@ async function gateway(t) {
     assert.match(result.cookie,/Secure; HttpOnly; SameSite=Strict; Path=\//)
     return result.cookie.split(';')[0]
   }
-  return {service,net,admin,send,pair,untrust:()=>{trusted=false}}
+  return {service,net,admin,send,pair,adapter,gatewayPort,untrust:()=>{trusted=false}}
 }
-test('gateway refuses direct Unix clients, forged identity, ambiguous forwarding and cross-origin requests',async t=>{
+test('only an unambiguous live root-owned reverse loopback tuple passes',()=>{
+  const row='4: 0100007F:1F90 0100007F:20FB 01 00000000:00000000 00:00000000 00000000 0 0 12345'
+  assert.equal(rootConnection(row,8080,8443),true)
+  assert.equal(rootConnection(row,8443,8080),false)
+  for(const invalid of ['',row+'\n'+row,row.replace(' 0 0 ',' 1000 0 '),row.replace(' 01 ',' 06 '),
+    row.replace('12345','0'),row.replace('0100007F','00000000')]) assert.equal(rootConnection(invalid,8080,8443),false)
+})
+test('gateway refuses direct TCP clients, forged identity, ambiguous forwarding and cross-origin requests',async t=>{
   const {send,pair,untrust,net}=await gateway(t)
   assert.equal((await send('/',null,{'tailscale-user-login':'fixture'})).status,403)
   const cookie=await pair()
@@ -117,8 +125,24 @@ test('gateway refuses direct Unix clients, forged identity, ambiguous forwarding
   net.connected=false
   assert.equal((await send('/api/providers',null,{cookie})).status,403)
   net.connected=true
+  assert.equal((await send('/api/providers')).status,401)
+  if(process.getuid?.()===0) return // root is inside the TCP trust boundary
   untrust()
   assert.equal((await send('/api/providers',null,{cookie})).status,403)
+  assert.equal((await send('/')).status,403)
+  assert.equal((await send('/api/pair',{code:'00000000'})).status,403)
+})
+test('loopback listener remains reserved but rejects traffic until Serve removal is confirmed',async t=>{
+  const {adapter,gatewayPort,service}=await gateway(t)
+  assert.equal(service.remote.server.address().address,'127.0.0.1')
+  assert.ok(gatewayPort>0)
+  adapter.released=async()=>false
+  await assert.rejects(service.remote.stop(),/cleanup/)
+  assert.equal(service.remote.server.address().port,gatewayPort)
+  assert.equal(service.remote.origin,'')
+  adapter.released=async()=>true
+  await service.remote.stop()
+  assert.equal(service.remote.server,undefined)
 })
 test('no administrative forwarding, credential exposure, arbitrary provider selection or stale sessions',async t=>{
   const {send,pair,admin}=await gateway(t)

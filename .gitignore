@@ -73,6 +73,7 @@ runtime/
 servers.json*
 builtins.json*
 remote.json*
+contexts.json*
 *.sock
 __pycache__/
 runs.json*

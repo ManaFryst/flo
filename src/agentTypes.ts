@@ -63,7 +63,26 @@ export type Trace = {
   types?: string[]
 }
 export type Step = { content: string; reasoning: string; traces: Trace[] }
+export type Count = { tokens:number; source:'estimated'|'calibrated'|'local estimate'; generic:number; local?:number }
+export type Attempt = {
+  kind:'chat'|'summary'; model:string; status:'pending'|'complete'|'partial'|'overflow'|'unsupported'
+  count:Count; usage?:Usage; elapsed?:number; first?:number
+}
+export type Totals = { requests:number; input?:number; output?:number; partial?:boolean }
+export type Checkpoint = {
+  id:string; scope:string; revision:string; covered:number; retained:number; time:string; boundary?:number
+  model:string; reason:string; text:string; before:Count; after:Count; usage?:Usage; localData:boolean
+}
+export type ContextView = {
+  count:Count; window?:number; source:string; hard?:number; threshold?:number; reserve:number; output?:number
+  auto:boolean; recent:number; summary:number; tokenizer:boolean; reasoning?:boolean; cache?:boolean
+  input?:number; maximum?:number; outputControlled?:boolean
+  breakdown:Record<string,number>; mode:string; available:number; selected:string[]; reasons:Record<string,string>
+  activated:string[]; schemaBytes:number; checkpoint?:Checkpoint; compacting?:boolean; compacted?:boolean
+  attempts:Attempt[]; run:Totals; session:Totals
+}
 export type Run = {
+  context?:ContextView
   localData?: boolean
   sources?: Source[]
   id: string

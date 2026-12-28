@@ -3,9 +3,21 @@ import type { Run } from './agentTypes'
 export type View = 'chat' | 'settings' | 'prompt' | 'capabilities'
 export type ToolCall = {id:string;type:'function';function:{name:string;arguments:string}}
 export type Definition = {type:'function';function:{name:string;description:string;parameters:Record<string,unknown>}}
-export type Usage = {input?:number;output?:number;reasoning?:number}
+export type Usage = {
+  input?:number; output?:number; reasoning?:number; cached?:number; uncached?:number
+  creation?:number; visible?:number; total?:number; raw?:Record<string,unknown>; timings?:Record<string,number>
+}
+export type ContextSettings = {
+  auto?:boolean; percent?:number; reserve?:number; recent?:number; summary?:number
+  mode?:'all'|'dynamic'|'none'; measurement?:'auto'|'estimate'|'local'
+  window?:number; input?:number; output?:number; budget?:number
+  summaryModel?:string
+}
 export type ToolMode = 'auto' | 'enabled' | 'disabled'
-export type Model = { id: string; supported?: string[] }
+export type Model = {
+  id:string; supported?:string[]; contextLength?:number; inputLimit?:number; outputLimit?:number
+  reasoning?:boolean; basalt?:boolean
+}
 export type Provider = {
   id: string
   name: string
@@ -14,6 +26,7 @@ export type Provider = {
   model: string
   models: Model[]
   toolModes?: Record<string, ToolMode>
+  contexts?:Record<string,ContextSettings>
 }
 export type Parameter = 'temperature' | 'top_p' | 'max_tokens' | 'frequency_penalty' | 'presence_penalty'
 export type Generation = Partial<Record<Parameter, number>> & { stream: boolean }
@@ -42,7 +55,7 @@ export type Message = { id: string; content: string } & (
     run?: Run
   }
 )
-export type Thread = { id: string; messages: Message[] }
+export type Thread = { id: string; messages: Message[]; compact?:Run }
 export type Archive = { current: string; threads: Thread[] }
 export const emptyThread = (): Thread => ({ id: crypto.randomUUID(), messages: [] })
 export function selectedProvider(s: Settings) {

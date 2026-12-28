@@ -5,12 +5,14 @@ import { Builtins } from './builtins.ts'
 import { Capabilities } from './capabilities.ts'
 import { Files, Journal, check, PublicError } from './persistence.ts'
 import { destinationFetch } from './network.ts'
-import { describe, normalizeUrl, openAI, payload } from '../src/provider.ts'
-import type { Generation, InputMessage, Model } from '../src/domain.ts'
+import { describe, normalizeUrl, openAI } from '../src/provider.ts'
+import {digest,preferences} from './measurement.ts'
+import type { ContextSettings,Generation, InputMessage, Model } from '../src/domain.ts'
 import type { Decision } from '../src/agentTypes.ts'
 import type { Remote } from './remote.ts'
 
 type RequestData = {
+  context?:ContextSettings; manual?:boolean; summaryModel?:Model
   providerId: string; thread: string
   id: string; url: string; key: string; provider: string; model: Model; mode: string
   generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; runId?: string; localData?: boolean}[]
@@ -147,8 +149,10 @@ export class Service {
     const scope = createHash('sha256').update(JSON.stringify([data.providerId, dest.url, model.id, data.thread,
       ...peer ? ['remote',peer.token] : []])).digest('hex')
     const allowed = mode !== 'disabled' && (mode === 'enabled' || !model.supported || model.supported.includes('tools'))
-    const choice = model.supported?.includes('tool_choice') ? 'auto' : undefined
     const history: InputMessage[] = []
+    const revisions:string[]=[]
+    const boundaries=new Map<number,number>()
+    const settings=preferences(data.context)
     const included=new Set<string>()
     let priorLocal = false
     for (const { role, content, runId, localData } of data.history) {
@@ -159,12 +163,14 @@ export class Service {
         check(record?.scope === scope || ['127.0.0.1','[::1]'].includes(new URL(dest.url).hostname),
           'This conversation contains local tool data. Start a new chat before switching providers or using expired history.')
       }
-      if (allowed && record && record.scope === scope && this.capabilities.registry.available().length) {
+      boundaries.set(revisions.length,history.length)
+      if (allowed && settings.mode!=='none' && record && record.scope === scope && this.capabilities.registry.available().length) {
         check(!included.has(record.run.id),'Repeated history entry.')
         included.add(record.run.id)
         history.push(...record.exchanges)
       }
       if (content) history.push({role, content})
+      revisions.push(digest([role,content,runId,!!localData]))
     }
     check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
     res.setHeader('Content-Type', 'application/x-ndjson')
@@ -175,10 +181,9 @@ export class Service {
       registry: this.capabilities.registry, limits: this.capabilities.state.limits,
       secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer),
       authorize:peer?.verify,
-      infer: (messages, tools, signal, update) => openAI.complete({
-        ...dest, messages, tools, generation, signal, model, toolChoice: choice,
-      }, update),
-      represent: (messages, tools) => payload(model, messages, generation, tools, choice),
+      context:{files:this.journal.files,scope,thread:digest([data.thread,peer?.token]),dest,model,generation,
+        settings,manual:data.manual===true,revisions,boundaries,priorLocal,
+        summaryModel:!peer && settings.summaryModel && data.summaryModel?.id===settings.summaryModel?data.summaryModel:undefined},
       describe, checkpoint: record => this.journal.put({...record, scope}),
       emit: event => {
         if (!res.destroyed) {

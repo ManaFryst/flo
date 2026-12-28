@@ -4,6 +4,11 @@ import type { Definition, Generation, InputMessage, Model, Provider, ToolCall, U
 export type Delta = { content: string; reasoning: string; model?: string }
 type Destination = { url: string; key: string; signal: AbortSignal; fetcher?: typeof fetch }
 export type Request = Destination & {
+  includeUsage?:boolean
+  onUsage?:(usage:Usage)=>void
+  onAttempt?:(body:unknown)=>void
+  beforeRetry?:()=>Promise<void>
+  summary?:boolean
   model: Model
   messages: InputMessage[]
   generation: Generation
@@ -18,6 +23,8 @@ export interface Adapter {
 
 // Never echo provider bodies, URLs or request headers in errors.
 class ProviderError extends Error {}
+export class ContextOverflow extends ProviderError {}
+class UnsupportedUsage extends ProviderError {}
 export const describe = (error: unknown) => error instanceof ProviderError
   ? error.message : 'Connection interrupted. Check the provider and retry.'
 const malformed = () => new ProviderError('Malformed provider response. Check the API base URL and response format.')
@@ -56,6 +63,30 @@ async function request({ url, key, signal, fetcher }: Destination, body?: object
     throw new ProviderError('Server unreachable or browser blocked the connection. Check URL, TLS and CORS.')
   }
   const status = response.status
+  if(body && (status===400 || status===422)) {
+    // Only explicit validation failures before a successful HTTP response can be retried.
+    const reader=response.body?.getReader()
+    let error
+    try {
+      const decoder=new TextDecoder()
+      let text='',bytes=0
+      while(reader) {
+        const {done,value}=await reader.read()
+        if(done) {error=JSON.parse(text+decoder.decode()).error;break}
+        if((bytes+=value.length)>16384) break
+        text+=decoder.decode(value,{stream:true})
+      }
+    } catch {signal.throwIfAborted()}
+    finally {void reader?.cancel().catch(()=>{})}
+    const message=typeof error?.message==='string'?error.message:''
+    if(error?.code==='context_length_exceeded' || error?.type==='context_length_exceeded' ||
+      /^(?:this model.s maximum context length is \d+ tokens|request exceeds (?:the )?(?:available |maximum )?context (?:length|window)|prompt is too long for the context window)/i.test(message))
+      throw new ContextOverflow('Provider rejected the request: context window exceeded.')
+    if('stream_options' in body && /unsupported|not supported|unknown (?:parameter|field|argument)|unrecognized|not permitted|unexpected keyword/i.test(message) &&
+      (error?.param!=null?/^stream_options(?:\.include_usage)?$/.test(error.param):
+        /(?:unsupported|unknown|unrecognized|unexpected)(?: (?:keyword )?(?:parameter|field|argument))?[:\s'"]+stream_options\b|\bstream_options(?:\.include_usage)?['"\s:]+(?:is )?(?:unsupported|not supported|not permitted)/i.test(message)))
+      throw new UnsupportedUsage()
+  }
   if (!response.ok) void response.body?.cancel().catch(() => {})
   if (status === 401 || status === 403) throw new ProviderError('Authentication failed. Check your API key and access.')
   if ([404, 405, 501].includes(status)) throw new ProviderError(body
@@ -73,7 +104,7 @@ function parse(text: string) {
   try { return JSON.parse(text) } catch { throw malformed() }
 }
 
-export function payload(model: Model, messages: InputMessage[], generation: Generation, tools?: Definition[], toolChoice?: 'auto') {
+export function payload(model: Model, messages: InputMessage[], generation: Generation, tools?: Definition[], toolChoice?: 'auto', includeUsage?:boolean) {
   const options: Record<string, number> = {}
   for (const [name, value] of Object.entries(generation)) {
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
@@ -83,7 +114,7 @@ export function payload(model: Model, messages: InputMessage[], generation: Gene
   return {
     model: model.id, messages, stream: generation.stream, ...options,
     ...(tools?.length ? { tools, ...(toolChoice ? { tool_choice: toolChoice } : {}) } : {}),
-    ...(generation.stream && (tools?.length || model.supported?.includes('stream_options'))
+    ...(generation.stream && (includeUsage ?? (tools?.length || model.supported?.includes('stream_options')))
       ? { stream_options: { include_usage: true } } : {}),
   }
 }
@@ -160,21 +191,40 @@ class NativeCalls {
   }
 }
 
-function readUsage(value: unknown): Usage {
-  if (!value || typeof value !== 'object') return {}
-  const source = value as { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }
+const count=(v:unknown)=>typeof v==='number' && Number.isSafeInteger(v) && v>=0?v:undefined
+export function readUsage(source:any, diagnostics=true): Usage {
+  if (!source || typeof source !== 'object') return {}
   const counts: Usage = {}
   for (const [field, count] of [
     ['input', source.prompt_tokens],
     ['output', source.completion_tokens],
     ['reasoning', source.completion_tokens_details?.reasoning_tokens],
+    ['cached',source.prompt_tokens_details?.cached_tokens ?? source.prompt_cache_hit_tokens ?? source.cache_read_input_tokens],
+    ['creation',source.cache_creation_input_tokens ?? source.prompt_tokens_details?.cache_creation_tokens],
+    ['total',source.total_tokens],
   ] as const) {
     if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) counts[field] = count
+  }
+  if(diagnostics) {
+    const raw:Record<string,unknown>={}
+    for(const field of ['prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens','cache_creation_input_tokens','cache_read_input_tokens']) {
+      if(count(source[field])!==undefined) raw[field]=source[field]
+    }
+    for(const field of ['prompt_tokens_details','completion_tokens_details']) {
+      const details=Object.fromEntries(['cached_tokens','cache_creation_tokens','reasoning_tokens','audio_tokens','accepted_prediction_tokens','rejected_prediction_tokens']
+        .filter(k=>count(source[field]?.[k])!==undefined).map(k=>[k,source[field][k]]))
+      if(Object.keys(details).length) raw[field]=details
+    }
+    if(Object.keys(raw).length) counts.raw=raw
+    if(counts.input!==undefined && counts.cached!==undefined && counts.input>=counts.cached) counts.uncached=counts.input-counts.cached
+    if(counts.output!==undefined && counts.reasoning!==undefined && counts.output>=counts.reasoning &&
+      !source.completion_tokens_details?.rejected_prediction_tokens && !source.completion_tokens_details?.audio_tokens)
+      counts.visible=counts.output-counts.reasoning
   }
   return counts
 }
 
-export async function consume(response: Response, update: (delta: Delta) => void, streaming: boolean, usingTools = false): Promise<Completion> {
+export async function consume(response: Response, update: (delta: Delta) => void, streaming: boolean, usingTools = false, report?:(usage:Usage)=>void, summary=false): Promise<Completion> {
   let received = false, done = false, finishReason: string | undefined
   let choiceIndex: number | undefined
   const usage: Usage = {}
@@ -187,8 +237,27 @@ export async function consume(response: Response, update: (delta: Delta) => void
     if (data.trim() === '[DONE]') { done = true; return }
     const chunk = parse(data)
     if (chunk?.error) throw reportedError('Provider reported an error. Check model access and generation settings.')
+    if(report && chunk?.timings) {
+      const times=Object.fromEntries(['prompt_ms','predicted_ms','prompt_n','predicted_n','cache_n','prompt_per_second','predicted_per_second']
+        .filter(k=>Number.isFinite(chunk.timings[k]) && chunk.timings[k]>=0).map(k=>[k,chunk.timings[k]]))
+      if(Object.keys(times).length) usage.timings=times
+    }
+    if(chunk?.usage) {
+      const next=readUsage(chunk.usage,!!report)
+      if(report && next.raw) {
+        const raw={...usage.raw,...next.raw}
+        for(const key of ['prompt_tokens_details','completion_tokens_details']) {
+          if(next.raw[key]) raw[key]={...usage.raw?.[key] as object,...next.raw[key] as object}
+        }
+        const timings=usage.timings
+        for(const key of Object.keys(usage) as (keyof Usage)[]) delete usage[key]
+        Object.assign(usage,readUsage(raw))
+        if(timings) usage.timings=timings
+      } else Object.assign(usage,next)
+    }
+    if(chunk?.usage || chunk?.timings) report?.({...usage})
+    if(chunk?.usage && chunk.choices===undefined) return
     if (!Array.isArray(chunk?.choices)) throw malformed()
-    Object.assign(usage, readUsage(chunk.usage))
     if (!chunk.choices.length) return
     const choice = chunk.choices[0]
     const reason = choice?.finish_reason
@@ -242,6 +311,7 @@ export async function consume(response: Response, update: (delta: Delta) => void
     } finally { void reader.cancel().catch(() => {}) }
     if (!done && !finishReason) throw new ProviderError('Stream ended unexpectedly. Retry to generate a new answer.')
   }
+  if (summary && finishReason!=='stop') throw new ProviderError('Incomplete checkpoint. Original history is unchanged.')
   if (finishReason === 'length' && (usingTools || nativeCalls.size)) {
     throw new ProviderError('Provider reached the generation limit. Increase the token limit and retry.')
   }
@@ -258,13 +328,27 @@ export const openAI: Adapter = {
     if (!Array.isArray(data)) throw malformed()
     return data.map(item => {
       if (typeof item?.id !== 'string' || !item.id) throw malformed()
-      return { id: item.id, supported: Array.isArray(item.supported_parameters) ? item.supported_parameters : undefined }
+      return { id: item.id, supported: Array.isArray(item.supported_parameters) ? item.supported_parameters : undefined,
+        contextLength:count(item.context_length),inputLimit:count(item.max_input_tokens),outputLimit:count(item.max_output_tokens),
+        reasoning:item.reasoning?.supported_efforts?.length?true:undefined,basalt:item.owned_by==='basalt'||undefined }
     })
   },
   async complete(req, update) {
     const usingTools = Boolean(req.tools?.length)
-    const response = await request(req, payload(req.model, req.messages, req.generation, req.tools, req.toolChoice), usingTools)
-    const completion = await consume(response, update, req.generation.stream, usingTools)
+    const body=payload(req.model,req.messages,req.generation,req.tools,req.toolChoice,req.includeUsage)
+    if(req.summary && req.model.basalt && req.model.reasoning) Object.assign(body,{reasoning_effort:'none'})
+    req.onAttempt?.(body)
+    let response
+    try {response=await request(req,body,usingTools)}
+    catch(error) {
+      if(!(error instanceof UnsupportedUsage)) throw error
+      await req.beforeRetry?.()
+      req.signal.throwIfAborted()
+      delete body.stream_options
+      req.onAttempt?.(body)
+      response=await request(req,body,usingTools)
+    }
+    const completion = await consume(response, update, req.generation.stream, usingTools,req.onUsage??(()=>{}),req.summary)
     if (!usingTools && completion.calls.length) throw incompatible()
     return completion
   },

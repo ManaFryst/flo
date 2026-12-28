@@ -4,6 +4,7 @@ import { normalizeUrl } from '../src/provider.ts'
 import { validateDestination } from './network.ts'
 import { check, Files } from './persistence.ts'
 import type { Network } from './tailnet.ts'
+import {preferences} from './measurement.ts'
 
 type Share = {provider:Provider;key:string}
 type Grant = {id:string; last?:string; sessions:{digest:string;expires:number}[]}
@@ -31,8 +32,11 @@ function providerShare(provider:Provider,key:string):Share {
   const ids=new Set([provider.model,...provider.models.map(m=>m.id)].filter(Boolean))
   const models=[...ids].map(id=>{
     check(typeof id==='string' && id.length<=256)
-    const supported=provider.models.find(m=>m.id===id)?.supported
-    return {id,supported:Array.isArray(supported)?supported.filter(x=>['tools','tool_choice','temperature','top_p','frequency_penalty','presence_penalty','max_tokens'].includes(x)):undefined}
+    const m=provider.models.find(m=>m.id===id)
+    const supported=m?.supported
+    return {id,contextLength:Number(m?.contextLength)||undefined,inputLimit:Number(m?.inputLimit)||undefined,
+      outputLimit:Number(m?.outputLimit)||undefined,basalt:m?.basalt===true,reasoning:m?.reasoning===true||undefined,
+      supported:Array.isArray(supported)?supported.filter(x=>['tools','tool_choice','temperature','top_p','frequency_penalty','presence_penalty','max_tokens','max_completion_tokens'].includes(x)):undefined}
   })
   check(models.length,'Select a model before sharing.')
   const toolModes=Object.fromEntries(models.map(({id})=>{
@@ -40,7 +44,8 @@ function providerShare(provider:Provider,key:string):Share {
     check(['enabled','disabled','auto'].includes(mode))
     return [id,mode]
   }))
-  const safe={id:provider.id,name:provider.name,enabled:true,model:models[0].id,models,toolModes}
+  const contexts=Object.fromEntries(models.map(({id})=>[id,{...preferences(provider.contexts?.[id]),summaryModel:undefined}]))
+  const safe={id:provider.id,name:provider.name,enabled:true,model:models[0].id,models,toolModes,contexts}
   check(!key || !JSON.stringify(safe).includes(key))
   return {provider:{...safe,url},key}
 }
@@ -134,6 +139,6 @@ export class Access {
     check(Array.isArray(data.history) && data.history.length<=500 && typeof data.prompt==='string' && data.prompt.length<=64000)
     check(data.generation && Object.entries(data.generation).every(([k,v])=> k==='stream'?typeof v==='boolean':
       typeof v==='number' && Number.isFinite(v) && (k==='max_tokens'?Number.isInteger(v)&&v>=1&&v<=32768:Math.abs(v)<=2)))
-    return {...data,provider:provider.name,providerId:provider.id,model,mode:data.mode==='disabled'?'disabled':provider.toolModes![model.id],url:provider.url,key}
+    return {...data,context:provider.contexts?.[model.id],summaryModel:undefined,provider:provider.name,providerId:provider.id,model,mode:data.mode==='disabled'?'disabled':provider.toolModes![model.id],url:provider.url,key}
   }
 }

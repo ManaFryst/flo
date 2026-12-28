@@ -5,6 +5,7 @@ import { endpoint } from './api'
 import { credentials } from './storage'
 import { WebSearchSettings } from './Builtins'
 import { RemoteAdmin, RemoteSettings, remoteMode } from './Remote'
+import { ContextPreferences } from './Context'
 
 export type Preferences = { settings: Settings; update: (next: Settings) => void }
 
@@ -113,7 +114,7 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
       <label>Base URL<input type="url" placeholder="http://127.0.0.1:8080/v1" value={item.url}
         onChange={e => {
           setKey('')
-          set({ ...item, url: e.target.value, models: [] })
+          set({ ...item, url: e.target.value, models: [],contexts:undefined })
           report('')
         }}/></label>
       <label>API key<input type="password" autoComplete="off" value={key} placeholder="Optional · this tab only"
@@ -141,7 +142,7 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
 
 export function SettingsView({ settings, update }: Preferences) {
   const [editor, edit] = useState<Provider>()
-  const [tab, selectTab] = useState<'general' | 'remote'>('general')
+  const [tab, selectTab] = useState<'general' | 'remote' | 'context'>('general')
   const active = selectedProvider(settings)
   const sheet = useRef<HTMLDivElement>(null)
   useEffect(() => { if (sheet.current) sheet.current.scrollTop = 0 }, [editor, tab])
@@ -153,9 +154,11 @@ export function SettingsView({ settings, update }: Preferences) {
       <h2>Settings</h2>
       <div className="remote-tabs" role="group" aria-label="Settings sections">
         <button aria-pressed={tab === 'general'} onClick={() => selectTab('general')}>General</button>
+        <button aria-pressed={tab === 'context'} onClick={() => selectTab('context')}>Context</button>
         <button aria-pressed={tab === 'remote'} onClick={() => selectTab('remote')}>Remote</button>
       </div>
-      {tab === 'remote' ? <RemoteAdmin providers={settings.providers}/> : <>
+      {tab === 'context' ? <ContextPreferences key={active?.model} provider={active} settings={settings} update={update}/> :
+      tab === 'remote' ? <RemoteAdmin providers={settings.providers}/> : <>
         <section>
           <h3>Providers</h3>
           {settings.providers.map(p => <div className="provider" key={p.id}>

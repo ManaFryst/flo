@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { greeting, hello, installation, type Turn } from './chat'
 import { barProgress, clamp, mask, sample } from './motion'
 import { Entries } from './Entries'
@@ -64,6 +64,16 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
   const lastAge = age - (turns.at(-1)?.sent ?? 0)
   const busy = chat?.busy ?? (!reduced && turns.length > 0 && lastAge < 34)
   const missingModel = !!live && !chat?.provider?.model
+  const latest=chat?.current.messages.at(-1)
+  const info=chat?.current.compact??(latest?.role==='assistant'?latest.run:undefined)
+  const cp=info?.context?.checkpoint
+  const [notice,showNotice]=useState('')
+  useEffect(()=>{
+    if(!cp || !info?.context?.compacted || Date.now()-Date.parse(cp.time)>6000) return
+    showNotice(cp.id)
+    const timer=window.setTimeout(()=>showNotice(''),6000)
+    return ()=>window.clearTimeout(timer)
+  },[cp?.id,info?.context?.compacted])
   function submit() {
     if (busy || disabled || missingModel || !draft.trim()) return
     send()
@@ -124,6 +134,9 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
         })}
       </div>
     </div>
+    {info?.context?.compacting ? <div className="editing" role="status">Compacting context…</div> :
+      chat?.current.compact?.error ? <div className="editing" role="alert">{chat.current.compact.error}</div> :
+      cp && cp.id===notice && !draft && <div className="editing" role="status">Context compacted · ~{cp.before.tokens} → ~{cp.after.tokens}</div>}
     {chat?.editing && <div className="editing">Editing replaces later messages. <button onClick={() => chat.startEdit()}>Cancel</button></div>}
     {missingModel && draft.trim() && <div className="editing" role="status">
       {live?.refreshModels ? 'Share a model on the host in Settings → Remote, then tap Refresh models.'

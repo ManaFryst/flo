@@ -99,6 +99,9 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 .picker input { color: white }
 .ids { padding-left: 1em; max-height: 18cqh; overflow: auto }
 .editing { padding: 0 var(--left); pointer-events: auto }
+.context-options select { max-width: 52%; background: #111; color: inherit; font: inherit; border: 1px solid #444 }
+.sheet .context-options input[type=number] { max-width: 9em; text-align: right }
+.chat-controls .tools > button:not(:first-child) { white-space: nowrap; flex: none }
 .entry { margin-top: 1.25em; white-space: normal; max-width: 77ch }
 .entry.user { margin-left: auto; white-space: pre-wrap }
 .entry.user .actions { justify-content: flex-end }

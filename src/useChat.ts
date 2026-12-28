@@ -11,6 +11,7 @@ function initial(): Archive {
 }
 function recover(data: Archive) {
   for (const thread of data.threads) {
+    if(thread.compact?.state==='generating') interrupt(thread.compact)
     for (const m of thread.messages) {
       if (m.role === 'assistant' && ['pending','thinking','writing'].includes(m.status)) {
         m.status = 'stopped'
@@ -22,6 +23,7 @@ function recover(data: Archive) {
 }
 function interrupt(run: import('./agentTypes').Run) {
   run.state = 'interrupted'
+  if(run.context) run.context.compacting=false
   run.error = 'Connection interrupted. External outcomes may be unknown.'
   for (const t of run.steps.flatMap(s => s.traces)) {
     if (t.status === 'running' || t.status === 'awaiting_approval') {
@@ -57,20 +59,20 @@ export function useChat(settings: Settings) {
     change(message?.content ?? '')
   }, [])
 
-  async function send(retryId?: string, continuation = false) {
+  async function send(retryId?: string, continuation = false, manual = false) {
     if (!provider?.model || controller.current) return
-    const cut = retryId ?? editing
+    const cut = manual ? undefined : retryId ?? editing
     const index = cut ? current.messages.findIndex(m => m.id === cut) : current.messages.length
-    if (index < 0 || (!retryId && !continuation && !draft.trim())) return
+    if (index < 0 || (!manual && !retryId && !continuation && !draft.trim())) return
     // Only the latest inspector is accessible. Avoid duplicating the full
     // conversation in every historical request snapshot in browser storage.
     const history = current.messages.slice(0, index).map(m =>
-      m.role === 'assistant' && m.run?.inspector ? { ...m, run: { ...m.run, inspector: undefined } } : m)
-    if (!retryId) {
+      m.role === 'assistant' && m.run ? { ...m, run: { ...m.run, inspector: undefined,context:undefined } } : m)
+    if (!retryId && !manual) {
       history.push({ id: crypto.randomUUID(), role: 'user', content: continuation ? 'Continue from the previous results.' : draft.trim() })
       if (!continuation) change('')
     }
-    edit(undefined)
+    if(!manual) edit(undefined)
     const request = new AbortController()
     controller.current = request
     setBusy(true)
@@ -88,12 +90,14 @@ export function useChat(settings: Settings) {
       if (['pending','thinking','writing'].includes(response.status) && (response.raw || separate)) {
         response.status = parts.thinking || (parts.reasoning && !parts.content.trim()) ? 'thinking' : 'writing'
       }
-      const messages = [...history, { ...response }]
-      save(prev => ({ ...prev, threads: prev.threads.map(t => t.id === current.id ? { ...t, messages } : t) }))
+      const next=manual ? { compact:response.run } : { messages:[...history, { ...response }],compact:undefined }
+      save(prev => ({ ...prev, threads: prev.threads.map(t => t.id === current.id ? { ...t, ...next } : t) }))
     }
     publish()
     try {
+      const context=provider.contexts?.[provider.model]
       const stream = await endpoint('run', {
+        context,manual,summaryModel:provider.models.find(m=>m.id===context?.summaryModel),
         id: response.id, provider: provider.name, providerId: provider.id, thread: current.id,
         mode: provider.toolModes?.[provider.model] ?? 'auto',
         url: provider.url, key: credentials.read(provider.id, provider.url),
@@ -127,6 +131,8 @@ export function useChat(settings: Settings) {
       if (response.run) interrupt(response.run)
       response.status = 'error'
       response.error = response.run?.error ?? (error instanceof Error ? error.message : 'Connection interrupted.')
+      if(manual && !response.run) response.run={id:response.id,model:provider.model,provider:provider.name,
+        state:'failed',error:response.error,steps:[],executed:0,iterations:0}
     } finally {
       if (request.signal.aborted) {
         response.status = 'stopped'
@@ -140,7 +146,7 @@ export function useChat(settings: Settings) {
     }
   }
   return { archive, current, switchThread, draft, change, editing, startEdit, busy, failed,
-    provider, send, resume: () => void send(undefined, true),
+    provider, send, compact:()=>void send(undefined,false,true), resume: () => void send(undefined, true),
     decide: async (approval: string, decision: Decision) => { await api('decision', { id: active.current, approval, decision }) },
     stop: () => {
       const request = controller.current

@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { Decision, Execution, Run, Trace } from './agentTypes'
 import { Copy } from './Copy'
 import './execution.css'
+import {ContextDetails} from './Context'
 
 type Decide = (approval: string, decision: Decision) => Promise<void>
 
@@ -111,7 +112,7 @@ export const ToolTrace = memo(function ToolTrace({ trace, decide }: { trace: Tra
   </div>
 })
 
-export function RunInspector({ run, close }: { run: Run; close: () => void }) {
+export function RunInspector({ run, close, compact }: { run: Run; close: () => void; compact?:()=>void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const { inspector, usage } = run
   useEffect(() => {
@@ -127,6 +128,7 @@ export function RunInspector({ run, close }: { run: Run; close: () => void }) {
       <button type="button" onClick={close}>Close ×</button>
     </div>
     <div className="run-inspector-body">
+      {run.context && <ContextDetails view={run.context} compact={compact}/>}
       <dl>
         <dt>Status</dt><dd>{runStatus[run.state]}</dd>
         <dt>Provider</dt><dd>{run.provider}</dd>
@@ -140,13 +142,13 @@ export function RunInspector({ run, close }: { run: Run; close: () => void }) {
           <dt>Messages in request</dt><dd>{inspector.messages}</dd>
         </>}
       </dl>
-      <h3>Token usage · latest iteration</h3>
+      {!run.context && <><h3>Token usage · latest iteration</h3>
       {usage && (usage.input !== undefined || usage.output !== undefined || usage.reasoning !== undefined) ?
         <dl>
           {usage.input !== undefined && <><dt>Input</dt><dd>{usage.input}</dd></>}
           {usage.output !== undefined && <><dt>Output</dt><dd>{usage.output}</dd></>}
           {usage.reasoning !== undefined && <><dt>Reasoning</dt><dd>{usage.reasoning}</dd></>}
-        </dl> : <p>No usage reported.</p>}
+        </dl> : <p>No usage reported.</p>}</>}
       {inspector && <details>
         <summary>Provider request (redacted)</summary>
         <pre>{plain(inspector.request)}</pre>

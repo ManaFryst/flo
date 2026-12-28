@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import {estimate} from './estimate'
 import type { Chat } from './useChat'
 import { ModelInput, type Preferences } from './Settings'
 import { selectedProvider, type Message } from './domain'
 import { RunInspector } from './Execution'
+import {short} from './Context'
 
 export type Live = Preferences & { chat: Chat; configure: () => void; focus: () => void; refreshModels?: () => Promise<void> }
 
@@ -19,7 +21,11 @@ export function ChatControls({ chat, settings, update, configure, focus, refresh
   const { current, archive, busy } = chat
   const [model, choose] = useState('')
   const [inspecting, inspect] = useState(false)
-  const run = latestRun(current.messages)
+  const run = current.compact??latestRun(current.messages)
+  const view=!chat.editing && run?.model===provider?.model && run?.provider===provider?.name?run?.context:undefined
+  const draftCost=useMemo(()=>chat.draft.trim()?estimate(chat.draft)+4:0,[chat.draft])
+  const projection=view && draftCost?{...view,count:{source:'estimated' as const,
+    tokens:view.count.tokens+draftCost,generic:view.count.generic+draftCost}}:view
   const [refresh, setRefresh] = useState<'loading'|'failed'>()
   const modelLabel = provider ? `${provider.name} / ${provider.model || 'Choose model'}` :
     !refreshModels ? 'Configure provider' : refresh === 'loading' ? 'Refreshing…' :
@@ -45,9 +51,11 @@ export function ChatControls({ chat, settings, update, configure, focus, refresh
       <button disabled={busy || !current.messages.length} onClick={() => {
         chat.switchThread(); set(undefined); focus()
       }}>New chat</button>
-      {run && <button aria-haspopup="dialog" onClick={() => { set(undefined); inspect(true) }}>Inspect</button>}
+      {run && <button aria-label="Inspect" aria-haspopup="dialog" title="Inspect context and run" onClick={() => { set(undefined); inspect(true) }}>
+        {projection?`~${short(projection.count.tokens)} / ${projection.window?short(projection.window):'?'}`:'Inspect'}</button>}
     </div>
-    {run && inspecting && <RunInspector run={run} close={() => inspect(false)}/>}
+    {run && inspecting && <RunInspector run={projection?{...run,context:projection}:run} close={() => inspect(false)}
+      compact={!busy && provider?.model ? ()=>{inspect(false);chat.compact()} : undefined}/>}
     {panel && !busy && <div className="picker">
       {panel === 'models' && provider ? <>
         {settings.providers.filter(p => p.enabled).map(p => <div key={p.id}>

@@ -1,8 +1,10 @@
-# Flo v0.3.1 — Remote Access
+# Flo v0.4.0 — The Context Update
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
 **Remote access is off by default.** To use a trusted device on your tailnet, build the app and open **Settings → Remote** on the host. Review [setup, device approvals, certificate disclosure and limitations](REMOTE.md) before enabling. Share only the models you want to use. Inference still runs through the host. Conversations stay in each browser. Remote commands and MCP are unavailable.
+
+**Settings → Context** controls token budgets, measurement, tool selection and foreground compaction for the selected model. Click the context count in chat to inspect requests and usage or choose **Compact now**. See [context management](CONTEXT.md) for limits, data retention and compatibility.
 
 ## Architecture
 
@@ -12,6 +14,7 @@ The React interface sends requests to the local Node service and consumes newlin
 | --- | --- |
 | `src/useChat.ts`, `src/Execution.tsx` | Conversation state, approvals, traces and inspector |
 | `server/service.ts`, `server/agent.ts` | Request boundaries, context, cancellation and execution limits |
+| `server/context.ts`, `server/measurement.ts`, `server/selection.ts` | Prompt projection, accounting, checkpoints and tool selection |
 | `server/remote.ts`, `server/remoteAccess.ts`, `server/tailnet.ts` | Private Serve gateway, device pairing, shared models and live identity checks |
 | `src/provider.ts` | OpenAI-compatible discovery, streaming and native function calls |
 | `server/registry.ts`, `server/capabilities.ts` | Tool identities, schema validation, permissions and server configuration |
@@ -47,11 +50,11 @@ The Node service replaces the development relay. `VITE_LOCAL_LLM_PORT` is unused
 
 1. In **Settings → + Add provider**, enter a name and API base, e.g. `http://127.0.0.1:8080/v1`. Bare origins default to `/v1`. Custom prefixes are retained. Use the API key field for optional Bearer authentication.
 2. **Test connection** checks `GET /models`. **Refresh models** populates the picker. You can type a model ID if discovery is unsupported. Save the enabled provider.
-3. Set **Native tools** per model. **Auto** respects `supported_parameters` when provided and tries standard `tools` when capabilities are unknown and tools are available. **Enabled** forces the attempt; **Disabled** uses ordinary chat. Discovery alone cannot confirm support. A compatible model must return native `tool_calls` with IDs, complete JSON arguments and `finish_reason: "tool_calls"` on `/chat/completions`. Streaming tool requests ask for usage; providers rejecting `stream_options` may work with Streaming off. Flo never interprets ordinary assistant text as commands or silently switches models.
+3. Set **Native tools** per model. **Auto** respects `supported_parameters` when provided and tries standard `tools` when capabilities are unknown and tools are available. **Enabled** forces the attempt; **Disabled** uses ordinary chat. Discovery alone cannot confirm support. A compatible model must return native `tool_calls` with IDs, complete JSON arguments and `finish_reason: "tool_calls"` on `/chat/completions`. Streaming requests ask for usage. Explicit validation rejection of `stream_options` allows one retry without it. Flo never interprets ordinary assistant text as commands or silently switches models.
 4. **Generation** saves automatically. Leave optional values blank for provider defaults. **System Prompt** has its own enable switch and Save action. Tool runs prepend brief runtime instructions; function schemas travel separately.
 5. Enter sends, Shift+Enter inserts a newline. Close or Escape hides chat while work continues. **Stop** cancels the run, including pending approvals. Closing the browser connection interrupts work. External actions may already have taken effect. Check their outcome before retrying, regenerating, continuing, or editing and resending a turn.
 
-**New chat** retains threads under History. Editing replaces later turns. Changing providers sends retained conversation text to the selected destination on the next turn. Reasoning and the greeting are excluded. Native tool exchanges are restored only for a matching thread, provider ID, endpoint and model while tools are available and the journal retains them. There is no automatic context compaction.
+**New chat** retains threads under History. Editing replaces later turns. Changing providers sends retained conversation text to the selected destination on the next turn. Reasoning and the greeting are excluded. Native tool exchanges are restored only for a matching thread, provider ID, endpoint and model while tools are available and the journal retains them. Automatic compaction can replace older turns in the model request. The full chat remains in browser history. The host also stores private summaries and usage totals in `contexts.json`.
 
 ## Workspace and built-in tools
 

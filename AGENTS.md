@@ -4,7 +4,7 @@ Flo is a local-first personal AI agent harness. Keep the +_+ face and the existi
 
 ## Operating agreement
 
-- The human owns scope, design and acceptance. Treat ChatGPT briefs delivered by the human as approved unless stated otherwise. Direct human instructions take precedence. v0.3 covers native workspace tools, offline execution and public web research. Publication and tagging require separate approval.
+- The human owns scope, design and acceptance. Claude is the architect. Treat architect briefs delivered by the human as approved unless stated otherwise. Direct human instructions take precedence. Publication and tagging require separate approval.
 - Astra owns implementation and verification. Explain minor reversible departures; escalate consequential decisions. Preserve unrelated edits and obtain explicit approval for destructive operations.
 - Delegate independent work selectively to GPT-6.2 Sol. Give each agent non-overlapping scope, require evidence and verify integration yourself. Report Sol unavailability and any substitute model.
 
@@ -27,6 +27,7 @@ Flo is a local-first personal AI agent harness. Keep the +_+ face and the existi
 - Keep `~/.flo/workspace/` separate from trusted application state. `FLO_DATA_DIR` does not isolate the workspace. Use synthetic homes and disposable fixtures for tests. Read `FILESYSTEM.md`, `SANDBOX.md` and `SEARCH.md` before changing a boundary.
 - Built-ins use the same registry, approval checks and journal as MCP. Preserve one-shot decisions, restrictive scope precedence, revocation, verified sandbox cleanup and validated snapshot sync. Never fall back to host execution or relax networking. Check live sandbox tests for skips.
 - Keep public-only networking separate from explicitly configured provider and MCP destinations. Preserve local-data flags, disclosure checks, private settings and run-scoped citation identity.
+- Keep `agentMode` separate from native tool support and context selection. Filter before discovery and enforce the frozen run mode at dispatch. Chat and Plan default-deny unknown tools; only explicitly trusted MCP grants may opt in. MCP results mark context private. Plan commands must always use read-only snapshots with no sync. See `development.md`.
 
 - Current human refinements outrank historical visual references. Keep the thin composer, reactive face and fragmented transitions. `src/motion.ts` uses 40 ms frame units. `src/main.tsx` selects interactive `/` and `/presentation`; `/demo` is scripted and cannot verify inference.
 - `src/useChat.ts` owns threads and consumes NDJSON; Close hides chat, Stop cancels the backend run. `src/provider.ts` normalizes inference including native calls. Keep reasoning, raw responses and Markdown separate. Exclude greetings and reasoning from model context.
@@ -37,4 +38,4 @@ Flo is a local-first personal AI agent harness. Keep the +_+ face and the existi
 
 ## Handoff
 
-Write for ChatGPT without workspace access: **Task status**, **Implementation** (decisions/files), **Verification** (commands, results, screenshot paths), **Subagent activity** (only if used), **Deviations and limitations**, **Repository state** (branch, commits if created, working tree, changed files, running URL), **Recommendations**. Check Git availability before claiming a branch or clean tree.
+Write for Claude without workspace access: **Task status**, **Implementation** (decisions/files), **Verification** (commands, results, screenshot paths), **Subagent activity** (only if used), **Deviations and limitations**, **Repository state** (branch, commits if created, working tree, changed files, running URL), **Recommendations**. Check Git availability before claiming a branch or clean tree.

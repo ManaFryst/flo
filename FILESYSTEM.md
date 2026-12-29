@@ -34,6 +34,8 @@ file and 8 MiB total. Operations that exceed safety bounds can fail.
 
 ## Protection and stale plans
 
+Chat and Plan may use only `read_file`, `list_directory`, `glob`, `grep` and `file_info` from this group. Scope checks and approvals still apply. File changes require Agent mode.
+
 The helper runs in isolated Python mode with a minimal environment. It opens
 each path component through its parent descriptor, with no link following,
 then checks the descriptor type and mount ID. Flo treats the system mount

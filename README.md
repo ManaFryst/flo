@@ -1,10 +1,22 @@
-# Flo v0.4.0 — The Context Update
+# Flo v0.4.1 — Agent Modes
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
 **Remote access is off by default.** To use a trusted device on your tailnet, build the app and open **Settings → Remote** on the host. Review [setup, device approvals, certificate disclosure and limitations](REMOTE.md) before enabling. Share only the models you want to use. Inference still runs through the host. Conversations stay in each browser. Remote commands and MCP are unavailable.
 
 **Settings → Context** controls token budgets, measurement, tool selection and foreground compaction for the selected model. Click the context count in chat to inspect requests and usage or choose **Compact now**. See [context management](CONTEXT.md) for limits, data retention and compatibility.
+
+## Conversation modes
+
+Choose a mode beside **Send**. Each conversation remembers its choice. New and older conversations start in **Agent**. Changing modes affects the next run, including edits and regeneration. Inspect shows the mode used for the run and the tools offered.
+
+| Mode | What Flo can do |
+| --- | --- |
+| Chat | Discuss questions and architecture, read files and use the web. Directs changes to Agent. No commands. |
+| Plan | Investigate with read-only tools and offline commands in a read-only snapshot. Returns a plan as an ordinary reply. |
+| Agent | Work with all eligible tools under existing permissions, approvals and scopes. |
+
+In **Capabilities**, mark an MCP tool **Read-only** only after verifying that it cannot change anything. This lets Chat and Plan use it. The mark is an owner assertion; Flo cannot sandbox an external server's behavior. Changing the definition resets the grant. Ask, Allow and Deny apply in every mode.
 
 ## Architecture
 
@@ -76,7 +88,7 @@ Search and fetch default to Ask. In **Settings → Web search**, choose anonymou
 
 Search and fetch assign numbers to URLs within each run. Expand **Sources** to review them. A linked `[1]` identifies a recorded URL; it does not establish that the claim is correct. Unknown IDs remain text.
 
-**Disclosure:** Tools can return local data to the selected inference provider. Non-loopback inference requires approval for local tool results. After a local operation, outbound web and MCP calls require separate approval for their arguments. History carries a local-data flag; switching remote endpoints or replaying expired local-data history can require a new chat. These checks are conservative and do not trace arbitrary transformations. Keep secrets out of prompts and workspace files. Inspect the requested destinations and arguments. No approval permits sending protected file contents.
+**Disclosure:** Tools can return local data to the selected inference provider. Non-loopback inference requires approval for local workspace operations. After a local operation or MCP result, each outbound search, fetch and MCP call requires separate approval for its arguments. History carries a local-data flag; switching remote endpoints or replaying expired local-data history can require a new chat. These checks are conservative and do not trace arbitrary transformations. Keep secrets out of prompts and workspace files. Inspect the requested destinations and arguments. No approval permits sending protected file contents.
 
 ## Capabilities → MCP servers
 

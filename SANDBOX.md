@@ -1,9 +1,15 @@
 # Local command sandbox
 
-Flo v0.3 runs offline commands in disposable snapshots on unprivileged Linux
+Flo runs offline commands in disposable snapshots on unprivileged Linux
 x86-64 or ARM64. The server must be able to use the current account's systemd
 user manager and cgroup v2 memory, PID and CPU controllers. Flo fails closed
 when the execution path, resource limits or cleanup cannot be verified.
+
+Plan forces a read-only snapshot even for an explicit `workspace` request.
+Only private, size-capped `/tmp` is available for scratch files. There is no
+writeback. Status, output and cancellation handles belong to one run.
+Chat and paired devices cannot use command tools. Agent retains the selected
+profile and existing approval rules.
 
 ## Setup
 

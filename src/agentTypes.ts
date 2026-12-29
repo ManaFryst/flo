@@ -16,6 +16,7 @@ export type Execution = {
   truncated: boolean; state: string; duration?: number
 }
 export type ToolView = {
+  readOnly?:boolean
   id: string
   originalName: string
   description: string
@@ -82,6 +83,7 @@ export type ContextView = {
   attempts:Attempt[]; run:Totals; session:Totals
 }
 export type Run = {
+  agentMode?:import('./modes').AgentMode
   context?:ContextView
   localData?: boolean
   sources?: Source[]

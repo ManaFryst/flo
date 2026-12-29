@@ -82,13 +82,13 @@ function SafeImage({ src, alt }: { src?: string; alt?: string }) {
   const [show, set] = useState(false)
   if (!src || !/^https?:\/\//i.test(src)) return alt
   return show ? <img loading="lazy" referrerPolicy="no-referrer" crossOrigin="anonymous" src={src} alt={alt}/>
-    : <button onClick={() => set(true)}>Load image · {alt || src}</button>
+    : <button className="load-image" onClick={() => set(true)}>Load image · <bdi dir="ltr">{src}</bdi></button>
 }
 const components: Components = {
   a: ({ href, children, className, 'aria-label': label }) => href && /^(https?:\/\/|mailto:)/i.test(href)
     ? <a href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={label}>{children}</a>
     : <>{children}</>,
-  img: ({ src, alt }) => <SafeImage src={typeof src === 'string' ? src : undefined} alt={alt}/>,
+  img: ({ src, alt }) => <SafeImage key={String(src)} src={typeof src === 'string' ? src : undefined} alt={alt}/>,
   table: ({ children }) => <div className="table"><table>{children}</table></div>,
   code: ({ className, children }) => className?.includes('math-inline')
     ? <Formula text={String(children)}/> : <code>{children}</code>,

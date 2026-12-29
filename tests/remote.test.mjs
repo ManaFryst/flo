@@ -160,6 +160,20 @@ test('no administrative forwarding, credential exposure, arbitrary provider sele
   assert.equal((await send('/api/providers',null,{cookie})).status,401)
   await admin({action:'disable'})
 })
+test('only host administration controls remote modes; omitted mode is Agent and never downgraded',async t=>{
+  const {send,pair,admin,service}=await gateway(t)
+  const cookie=await pair()
+  assert.deepEqual(service.remote.access.allowedModes,['Chat','Plan','Agent'])
+  await admin({action:'modes',allowedModes:['Chat']})
+  assert.equal((await send('/api/remote',{action:'modes',allowedModes:['Agent']},{cookie})).status,403)
+  for(const agentMode of [undefined,'Plan','Agent','other',null,[]]) {
+    const reply=await send('/api/run',{agentMode,allowedModes:['Agent']},{cookie})
+    assert.equal(reply.status,403)
+    assert.match(reply.text,/mode is unavailable/)
+  }
+  assert.deepEqual(service.remote.access.allowedModes,['Chat'])
+  await admin({action:'disable'})
+})
 test('restart restores paired sessions; sign-out and disable invalidate them across restarts',async t=>{
   const {send,pair,admin,service}=await gateway(t)
   const cookie=await pair()

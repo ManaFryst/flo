@@ -36,6 +36,12 @@
   flex-shrink: 0;
 }
 
+.cap-tool-controls {
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-start;
+}
+
 .capabilities .cap-error {
   color: #d5adff;
 }

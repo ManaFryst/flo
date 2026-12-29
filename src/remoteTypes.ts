@@ -1,4 +1,5 @@
 export type RemoteView = {
+  allowedModes:import('./modes').AgentMode[]
   revision:string
   version:string
   status:string

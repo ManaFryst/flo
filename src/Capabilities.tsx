@@ -12,7 +12,7 @@ type Operation =
   | { action: ConnectionAction; id: string; revision: string; confirmLaunch?: boolean }
   | { action: 'remove'; id: string }
   | { action: 'enable'; id: string; enabled: boolean }
-  | { action: 'tool'; id: string; revision: string; toolId: string; enabled: boolean; permission: ServerView['tools'][number]['permission'] }
+  | { action: 'tool'; id: string; revision: string; toolId: string; enabled: boolean; readOnly?:boolean; permission: ServerView['tools'][number]['permission'] }
   | { action: 'limits'; limits: Limits }
 type Apply = (operation: Operation) => Promise<CapabilitiesState | undefined>
 
@@ -218,6 +218,12 @@ function ServerRow({ server, busy, apply, edit }: { server: ServerView; busy: bo
             {tool.error && <small className="cap-error">{tool.error}</small>}
           </div>
           <div className="cap-tool-controls">
+            <label title="Only mark tools you trust to make no changes. This allows Chat and Plan to use them.">
+              <input type="checkbox" disabled={!connected || !!tool.error} checked={!!tool.readOnly}
+                aria-label={`Mark ${tool.originalName} read-only`} onChange={e=>void apply({action:'tool',id,
+                  revision:server.revision,toolId:tool.id,permission:tool.permission,enabled:tool.enabled,readOnly:e.target.checked})}/>
+              Read-only · Chat &amp; Plan
+            </label>
             <label><input type="checkbox" disabled={!connected || !!tool.error} aria-label={`Enable ${tool.originalName}`} checked={tool.enabled}
               onChange={e => void apply({ action: 'tool', id, revision: server.revision, toolId: tool.id, permission: tool.permission, enabled: e.target.checked })}/> Enabled</label>
             <select disabled={!connected || !!tool.error} aria-label={`Permission for ${tool.originalName}`} value={tool.permission} onChange={e => {

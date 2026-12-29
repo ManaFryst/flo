@@ -4,6 +4,7 @@ import { api, endpoint } from './api'
 import type { Decision } from './agentTypes'
 import { splitThinking } from './reasoning'
 import { credentials, useStored } from './storage'
+import {isAgentMode,type AgentMode} from './modes'
 
 function initial(): Archive {
   const thread = emptyThread()
@@ -37,6 +38,10 @@ function interrupt(run: import('./agentTypes').Run) {
 export function useChat(settings: Settings) {
   const [archive, save, failed] = useStored('history', initial, recover)
   const current = archive.threads.find(t => t.id === archive.current)!
+  const agentMode=current.agentMode===undefined?'Agent':current.agentMode
+  function setAgentMode(mode:AgentMode) {
+    if(isAgentMode(mode)) save(prev=>({...prev,threads:prev.threads.map(t=>t.id===current.id?{...t,agentMode:mode}:t)}))
+  }
   const [draft, change] = useState('')
   const [editing, edit] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -97,7 +102,7 @@ export function useChat(settings: Settings) {
     try {
       const context=provider.contexts?.[provider.model]
       const stream = await endpoint('run', {
-        context,manual,summaryModel:provider.models.find(m=>m.id===context?.summaryModel),
+        agentMode,context,manual,summaryModel:provider.models.find(m=>m.id===context?.summaryModel),
         id: response.id, provider: provider.name, providerId: provider.id, thread: current.id,
         mode: provider.toolModes?.[provider.model] ?? 'auto',
         url: provider.url, key: credentials.read(provider.id, provider.url),
@@ -145,7 +150,7 @@ export function useChat(settings: Settings) {
       setBusy(false)
     }
   }
-  return { archive, current, switchThread, draft, change, editing, startEdit, busy, failed,
+  return { archive, current, agentMode,setAgentMode,switchThread, draft, change, editing, startEdit, busy, failed,
     provider, send, compact:()=>void send(undefined,false,true), resume: () => void send(undefined, true),
     decide: async (approval: string, decision: Decision) => { await api('decision', { id: active.current, approval, decision }) },
     stop: () => {

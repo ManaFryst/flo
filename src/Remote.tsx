@@ -5,9 +5,11 @@ import { Copy } from './Copy'
 import type { Provider } from './domain'
 import type { RemoteView } from './remoteTypes'
 import { credentials } from './storage'
+import {agentModes,type AgentMode} from './modes'
 import './remote.css'
 
 type Operation =
+  | { action: 'modes'; allowedModes:AgentMode[] }
   | { action: 'enable' | 'disable' | 'restart'; port: number }
   | { action: 'device'; id: string; approved: boolean }
   | { action: 'code' | 'revoke' | 'unshare'; id: string }
@@ -125,6 +127,14 @@ export function RemoteAdmin({ providers }: { providers: Provider[] }) {
         <small className="remote-notice">Enabling HTTPS can publish this host’s Tailscale DNS name in public Certificate Transparency logs. Access remains on your tailnet.</small>
         <small>Only enable if you trust every HTTPS service on this hostname. Cookies span ports. Paired devices can edit workspace files. Remote commands are disabled.</small>
         <fieldset disabled={busy}>
+          <h3>Allowed remote modes</h3>
+          <small>Applies to the next run on every paired device. Commands remain disabled.</small>
+          {agentModes.map(mode=><label key={mode}>{mode}
+            <input type="checkbox" checked={view.allowedModes.includes(mode)} onChange={event=>{
+              const allowedModes=agentModes.filter(m=>m===mode?event.target.checked:view.allowedModes.includes(m))
+              void request({action:'modes',allowedModes})
+            }}/>
+          </label>)}
           <label>HTTPS port<input type="number" min={1024} max={65535} step={1} required
             value={portDraft ?? view.port} onChange={event => setPort(event.target.value)}/></label>
           <div className="remote-actions">

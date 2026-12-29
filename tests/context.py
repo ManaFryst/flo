@@ -1,5 +1,6 @@
 """Browser regression with synthetic history and intercepted API calls. Run against local Flo."""
 import json
+import os
 from playwright.sync_api import sync_playwright, expect
 
 
@@ -7,6 +8,9 @@ def check(browser, width):
     page = browser.new_page(viewport=dict(width=width, height=820), is_mobile=width < 500,
                             has_touch=width < 500)
     calls = []
+    images = []
+    held = []
+    image = "https://example.org/resource.png"
 
     def api(route):
         if not route.request.url.endswith("/run"):
@@ -24,13 +28,20 @@ def check(browser, width):
                            dict(kind="summary" if compact else "chat", status="complete", model="One",
                                 count=count, usage=usage)])
         run = dict(id=data["id"], model="One", provider="Fixture", iterations=1, steps=[],
+                   agentMode=data["agentMode"], localData=True,
                    state="failed" if compact else "completed", context=context, executed=0)
         if compact:
             run["error"] = "No older complete turns to compact."
-        event = dict(run=run, raw="" if compact else "**Answer**: $x^2 = 9$", separate="")
-        route.fulfill(body=json.dumps(event) + "\n", content_type="application/x-ndjson")
+        event = dict(run=run, raw="" if compact else f"**Answer**: $x^2 = 9$\n\n![Hidden]({image})", separate="")
+        def respond():
+            route.fulfill(body=json.dumps(event) + "\n", content_type="application/x-ndjson")
+        if len(calls) == 1:
+            held.append(respond)
+        else:
+            respond()
 
     page.route("**/api/**", api)
+    page.route(image, lambda route: images.append(route.request.url) or route.abort())
     page.goto("http://127.0.0.1:5173/")
     provider = dict(id="p", name="Fixture", enabled=True, url="https://example.org/v1",
                     model="One", models=[dict(id="One"), dict(id="Two")])
@@ -43,23 +54,51 @@ def check(browser, width):
     page.get_by_label("Context window").fill("8192")
     page.reload()
     page.locator(".chat").click()
+    mode = page.get_by_label("Conversation mode")
+    expect(mode).to_have_value("Agent")
+    mode.select_option("Chat")
     field = page.get_by_label("Message", exact=True)
     field.fill("Explain this.")
     page.get_by_role("button", name="Send ↑").click()
+    expect(page.get_by_role("button", name="Stop")).to_be_visible()
+    mode.select_option("Plan")
+    held.pop()()
     expect(page.locator(".katex")).to_be_visible()
+    expect(page.get_by_text("Load image · " + image)).to_be_visible()
+    assert not images
+    assert calls[0]["agentMode"] == "Chat"
+    expect(mode).to_have_value("Plan")
+    if folder := os.getenv("FLO_TEST_SCREENSHOTS"):
+        page.screenshot(path=f"{folder}/modes-{width}.png")
     inspect = page.get_by_role("button", name="Inspect", exact=True)
     expect(inspect).to_contain_text("~500 / 8.2k")
     field.fill("Keep my draft")
     inspect.click()
+    expect(page.get_by_text("Conversation mode · Chat")).to_be_visible()
     expect(page.get_by_text("Cached input", exact=True)).to_be_visible()
     page.get_by_text("Compact now", exact=True).click()
     expect(page.get_by_text("No older complete turns", exact=False)).to_be_visible()
     expect(field).to_have_value("Keep my draft")
     assert calls[0]["context"] == {"mode": "dynamic", "window": 8192}
     assert calls[1]["manual"] and len(calls[1]["history"]) == 2
+    assert calls[1]["agentMode"] == "Plan" and calls[1]["history"][-1]["localData"]
+    page.reload()
+    page.locator(".chat").click()
+    expect(mode).to_have_value("Plan")
+    page.get_by_text("Regenerate", exact=True).click()
+    expect(page.locator(".katex")).to_be_visible()
+    assert calls[-1]["agentMode"] == "Plan"
+    mode.select_option("Chat")
+    page.get_by_text("Edit", exact=True).click()
+    field.fill("Updated request")
+    page.get_by_role("button", name="Send ↑").click()
+    expect(page.locator(".katex")).to_be_visible()
+    assert calls[-1]["agentMode"] == "Chat"
     page.locator(".chat-model").click()
     page.locator(".ids").get_by_text("Two", exact=True).click()
     expect(inspect).to_have_text("Inspect")
+    page.get_by_text("New chat", exact=True).click()
+    expect(mode).to_have_value("Agent")
     page.close()
 
 

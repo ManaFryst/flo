@@ -4,6 +4,8 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Agent, instructions } from '../server/agent.ts'
+import {modeInstructions} from '../server/modes.ts'
+import {Context} from '../server/context.ts'
 import { Files, Journal, PublicError, active } from '../server/persistence.ts'
 import { Registry } from '../server/registry.ts'
 import { defaults } from '../src/agentTypes.ts'
@@ -117,7 +119,7 @@ test('the run sends system guidance and stable native definitions, then checkpoi
     assert.equal(timeout, defaults.toolSeconds * 1000)
     assert.ok(signal instanceof AbortSignal)
   }
-  const system = { role: 'system', content: `${instructions}\n\nBe concise.` }
+  const system = { role: 'system', content: `${modeInstructions.Agent} ${instructions}\n\nBe concise.` }
   const definitions = registry.available().map(entry => registry.definition(entry))
   assert.deepEqual(requests[0], { messages: [system, ...history], tools: definitions })
   assert.deepEqual(definitions[1], {
@@ -141,22 +143,82 @@ test('the run sends system guidance and stable native definitions, then checkpoi
   assert.equal(events.at(-1).separate, 'Private final')
 })
 
-test('tool-off runs omit runtime guidance and reject native tool requests without dispatch', async () => {
+test('tool-off runs keep mode instructions, omit tool guidance and reject native requests without dispatch', async () => {
   const registry = new Registry()
   let invocations = 0
   const tool = mockTool(registry, async () => { invocations++; return textResult('unexpected') }, 'allow')
   const { agent, requests } = scenario({ registry, useTools: false, infer: [reply(call('unexpected', tool, { item: 1 }))] })
   await agent.start()
-  assert.deepEqual(requests, [{ messages: [{ role: 'system', content: 'Be concise.' }, ...history], tools: [] }])
-  assert.equal(agent.run.inspector.runtime, '')
+  assert.deepEqual(requests, [{ messages: [{ role: 'system', content: modeInstructions.Agent+'\n\nBe concise.' }, ...history], tools: [] }])
+  assert.equal(agent.run.inspector.runtime, modeInstructions.Agent)
   assert.equal(agent.run.state, 'failed')
   assert.match(agent.run.error, /tools disabled/)
   assert.equal(invocations, 0)
 
   const plain = scenario({ prompt: '' })
   await plain.agent.start()
-  assert.deepEqual(plain.requests, [{ messages: history, tools: [] }])
+  assert.deepEqual(plain.requests, [{ messages: [{role:'system',content:modeInstructions.Agent},...history], tools: [] }])
   assert.equal(plain.agent.run.state, 'completed')
+})
+
+test('Chat and Plan filter before All, Dynamic and discovery; forged calls never dispatch',async t=>{
+  const registry=new Registry()
+  let executed=0
+  const invoke=async()=>{executed++;return textResult('unexpected')}
+  const add=(group,names)=>registry.attach('native:'+group,group,names.map(name=>({name,inputSchema:{type:'object'}})),invoke,'builtin')
+    .map(t=>registry.set(t,true,'allow'))
+  const [,write,unknown]=add('filesystem',['read_file','write_file','future_operation'])
+  const [command]=add('execution',['exec_command','exec_status','exec_output','exec_cancel'])
+  add('search',['web_search'])
+  add('fetch',['web_fetch'])
+  const unmarked=mockTool(registry,invoke,'allow')
+  for(const agentMode of ['Chat','Plan']) {
+    const denied=[write,unknown,unmarked,...(agentMode==='Chat'?[command]:[])]
+    const {agent,requests}=scenario({registry,agentMode,infer:[reply(...denied.map((t,i)=>call('id'+i,t,{})))]})
+    await agent.start()
+    const expected=['read_file','web_search','web_fetch',...(agentMode==='Plan'?['exec_command','exec_status','exec_output','exec_cancel']:[])].sort()
+    assert.deepEqual(requests[0].tools.map(t=>t.function.name),expected)
+    assert.ok(agent.run.steps[0].traces.every(t=>t.status==='denied'))
+    assert.equal(agent.run.agentMode,agentMode)
+    assert.deepEqual(agent.run.context.selected,expected)
+    const plain=scenario({agentMode,useTools:false})
+    await plain.agent.start()
+    assert.ok(plain.requests[0].messages[0].content.startsWith(modeInstructions[agentMode]))
+    const ctx=new Context({...agent.options,context:{settings:{mode:'dynamic'},files:tempFiles(t),dest:{},model:{id:'sample'}}})
+    const selection=ctx.selection.select([{role:'user',content:'inspect the file'}])
+    const discover=selection.tools.find(t=>t.name==='discover_tools')
+    const result=await discover.invoke('',{activate:denied.map(t=>t.name)})
+    assert.deepEqual(result.structuredContent.activated,[])
+    assert.deepEqual(result.structuredContent.matches.map(t=>t.name),expected)
+    const paired=scenario({registry,agentMode,authorize:async()=>{}})
+    await paired.agent.start()
+    assert.deepEqual(paired.agent.run.context.selected,['read_file','web_fetch','web_search'])
+  }
+  assert.equal(executed,0)
+  assert.throws(()=>scenario({agentMode:'invalid'}),/Unknown conversation mode/)
+})
+
+test('MCP read-only is an explicit definition-bound grant, independent of permissions and annotations',async()=>{
+  const grants={}
+  const registry=new Registry(grants)
+  const attach=description=>registry.attach('sample','Fixture',[{...spec,description,annotations:{readOnlyHint:true}}],async()=>textResult('ok'))[0]
+  const offered=async agentMode=>{
+    const {agent}=scenario({registry,agentMode})
+    await agent.start()
+    return agent.run.context.selected
+  }
+  const tool=attach('Original')
+  assert.deepEqual(await offered('Chat'),[])
+  assert.deepEqual(await offered('Agent'),[tool.name])
+  registry.set(tool,true,'ask',true)
+  const restored=attach('Original')
+  assert.equal(restored.permission,'ask')
+  for(const mode of ['Chat','Plan']) assert.deepEqual(await offered(mode),[tool.name])
+  registry.set(restored,true,'deny')
+  assert.deepEqual(await offered('Plan'),[])
+  const changed=attach('Changed')
+  assert.ok(!changed.readOnly)
+  assert.deepEqual(await offered('Chat'),[])
 })
 
 test('approval is single-use: deny returns an observation, once does not persist, always applies within the batch', async () => {

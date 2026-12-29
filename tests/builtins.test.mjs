@@ -108,6 +108,57 @@ test('scope revocation invalidates a prepared operation; remote disclosure and s
   await session.finish()
 })
 
+test('MCP result triggers the same one-shot disclosure gate for every subsequent external call',async t=>{
+  const {builtins,registry,change}=await fixture(t)
+  for(const name of ['web_search','web_fetch']) await change({action:'tool',name,permission:'allow'})
+  const [item]=registry.attach('sample','Sample',[{name:'lookup',inputSchema:{type:'object'}}],async()=>({content:[{type:'text',text:'fixture'}]}))
+  const mcp=registry.set(item,true,'allow',true)
+  const session=builtins.session([],'http://127.0.0.1',10,false)
+  const run={agentMode:'Chat'}
+  const signal=AbortSignal.timeout(5000)
+  const prepare=(s,tool,args)=>s.prepare(tool,args,signal,{},()=>{},run)
+  const initial=await prepare(session,mcp,{})
+  assert.equal(initial.onceOnly,false)
+  await registry.dispatch(mcp,{},false,signal,1000,initial)
+  assert.equal(run.localData,true)
+  const next=builtins.session([],'http://127.0.0.1',10,run.localData)
+  const paired=builtins.session([],'http://127.0.0.1',10,run.localData,true)
+  t.after(()=>Promise.all([session.finish(),next.finish(),paired.finish()]))
+  for(const [tool,args] of [[mcp,{}],[registry.entries.get('web_search'),{query:'fixture'}],
+    [registry.entries.get('web_fetch'),{url:'https://example.org'}]]) {
+    for(const s of [session,next]) assert.equal((await prepare(s,tool,args)).onceOnly,true)
+    await assert.rejects(prepare(paired,tool,args))
+  }
+})
+
+test('Plan forces a read-only mount, temporary scratch space and run-scoped handles',async t=>{
+  const {root,builtins,registry}=await fixture(t)
+  if(!builtins.view().sandbox.available) return t.skip('Pinned sandbox unavailable')
+  const session=builtins.session([],'http://127.0.0.1',10,false)
+  const other=builtins.session([],'http://127.0.0.1',10,false)
+  t.after(()=>Promise.all([session.finish(),other.finish()]))
+  const run={agentMode:'Plan'}
+  async function call(name,args,context=session) {
+    const signal=AbortSignal.timeout(12000)
+    const tool=registry.entries.get(name)
+    const prepared=await context.prepare(tool,args,signal,{},()=>{},run)
+    return (await registry.dispatch(tool,args,true,signal,10000,prepared)).structuredContent
+  }
+  writeFileSync(join(root,'sample'),'original')
+  const check='printf scratch > /tmp/note && cat /tmp/note; printf changed > sample || cat sample'
+  const result=await call('exec_command',{command:check,profile:'workspace'})
+  assert.equal(result.profile,'Read only')
+  assert.equal(result.stdout,'scratchoriginal')
+  assert.match(result.stderr,/read-only file system/i)
+  const failed=await call('exec_command',{command:'printf changed > sample'})
+  assert.notEqual(failed.exitCode,0)
+  const {id}=await call('exec_command',{command:'printf changed > sample; sleep 5',profile:'workspace',waitMs:10})
+  for(const name of ['exec_status','exec_output','exec_cancel']) await assert.rejects(call(name,{id},other),/Unknown execution/)
+  assert.equal((await call('exec_cancel',{id})).state,'cancelled')
+  assert.equal(readFileSync(join(root,'sample'),'utf8'),'original')
+  await assert.rejects(call('exec_command',{command:'true',network:true}),/networking is unavailable/)
+})
+
 test('command snapshot copyback, read-only execution and run-local cancellation',async t=>{
   const {root,builtins,registry}=await fixture(t)
   if(!builtins.view().sandbox.available) return t.skip('Pinned sandbox unavailable')

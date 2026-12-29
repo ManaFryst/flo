@@ -37,7 +37,7 @@ export class Capabilities {
         status: this.connecting.has(id) ? 'connecting' : error ? 'error' : this.live.has(id) ? 'connected' : 'disconnected',
         tools: specs.map(t => {
           const grant = this.state.grants[t.id]
-          return { ...t, enabled: !t.error && !!grant?.enabled, permission: grant?.permission ?? 'ask' }
+          return { ...t, readOnly:grant?.readOnly===true, enabled: !t.error && !!grant?.enabled, permission: grant?.permission ?? 'ask' }
         }),
       }
     })
@@ -172,7 +172,8 @@ export class Capabilities {
       case 'tool': {
         const tool = [...this.registry.entries.values()].find(t => t.serverId === id && t.id === data.toolId)
         check(tool && typeof enabled === 'boolean', 'Connect to manage this tool.')
-        this.registry.set(tool, enabled, data.permission as ToolView['permission'])
+        check(data.readOnly===undefined || typeof data.readOnly==='boolean')
+        this.registry.set(tool, enabled, data.permission as ToolView['permission'],data.readOnly)
         break
       }
       default: throw new PublicError('Unknown action.')

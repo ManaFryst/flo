@@ -11,7 +11,7 @@ const idField = { type: 'string', maxLength: 64 }
 export const commandTools: ToolSpec[] = [
   {
     name: 'exec_command',
-    description: 'Run shell syntax offline in a snapshot of cwd. Wait by default; waitMs returns a run-local handle. Changes sync on normal exit.',
+    description: 'Run shell syntax offline in a snapshot of cwd. Wait by default; waitMs returns a run-local handle. Only writable Agent snapshots sync changes on normal exit.',
     inputSchema: {
       type: 'object', required: ['command'], additionalProperties: false, properties: {
         command: { type: 'string', minLength: 1, maxLength: 8192 },
@@ -50,7 +50,7 @@ export class Commands {
     this.jobs.clear()
   }
   prepare(policy: Policy, profile: 'read'|'workspace', name: string, args: Record<string,unknown>,
-    trace: Trace, update: () => void, runSignal: AbortSignal, limit: number): Prepared {
+    trace: Trace, update: () => void, runSignal: AbortSignal, limit: number, forceReadOnly=false): Prepared {
     if (name !== 'exec_command') {
       const job = this.jobs.get(String(args.id))
       check(job, 'Unknown execution in this run.')
@@ -70,7 +70,7 @@ export class Commands {
     check(!scopes.some(s => s.mode === 'deny'),
       'This scope cannot be mounted. Use an individually approved filesystem operation.')
     const ask = scopes.some(s=>s.mode==='ask')
-    const readOnly = args.profile === 'read' || scopes.some(s => s.mode === 'read') || (profile === 'read' && args.profile !== 'workspace')
+    const readOnly = forceReadOnly || args.profile === 'read' || scopes.some(s => s.mode === 'read') || (profile === 'read' && args.profile !== 'workspace')
     const expansion = ask || external || (profile === 'read' && !readOnly)
     const seconds = Math.min(120, limit, Number(args.timeout ?? limit))
     const label = readOnly ? 'Read only' : 'Workspace access'

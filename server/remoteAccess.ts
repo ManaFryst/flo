@@ -5,10 +5,12 @@ import { validateDestination } from './network.ts'
 import { check, Files } from './persistence.ts'
 import type { Network } from './tailnet.ts'
 import {preferences} from './measurement.ts'
+import {agentModes,type AgentMode} from '../src/modes.ts'
+import {modeFor} from './modes.ts'
 
 type Share = {provider:Provider;key:string}
 type Grant = {id:string; last?:string; sessions:{digest:string;expires:number}[]}
-type State = {enabled:boolean;port:number;tailnet:string;revision:string;devices:Grant[];shares:Share[]}
+type State = {enabled:boolean;port:number;tailnet:string;revision:string;devices:Grant[];shares:Share[];allowedModes?:AgentMode[]}
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex')
 const matches=(s:string,hash:string)=>timingSafeEqual(Buffer.from(digest(s)),Buffer.from(hash))
 export const cookieName='__Host-flo'
@@ -130,7 +132,10 @@ export class Access {
     this.save({shares:[...shares,item]})
   }
   providers() { return this.state.shares.map(({provider})=>({...provider,url:''})) }
+  get allowedModes() {return this.state.allowedModes??[...agentModes]}
   request(data:Record<string,any>) {
+    const agentMode=modeFor(data.agentMode)
+    check(this.allowedModes.includes(agentMode),'This conversation mode is disabled for remote devices.')
     const item=this.state.shares.find(x=>x.provider.id===data.providerId)
     const model=item?.provider.models.find(m=>m.id===data.model?.id)
     check(item && model,'Select a shared model.')
@@ -139,6 +144,6 @@ export class Access {
     check(Array.isArray(data.history) && data.history.length<=500 && typeof data.prompt==='string' && data.prompt.length<=64000)
     check(data.generation && Object.entries(data.generation).every(([k,v])=> k==='stream'?typeof v==='boolean':
       typeof v==='number' && Number.isFinite(v) && (k==='max_tokens'?Number.isInteger(v)&&v>=1&&v<=32768:Math.abs(v)<=2)))
-    return {...data,context:provider.contexts?.[model.id],summaryModel:undefined,provider:provider.name,providerId:provider.id,model,mode:data.mode==='disabled'?'disabled':provider.toolModes![model.id],url:provider.url,key}
+    return {...data,agentMode,context:provider.contexts?.[model.id],summaryModel:undefined,provider:provider.name,providerId:provider.id,model,mode:data.mode==='disabled'?'disabled':provider.toolModes![model.id],url:provider.url,key}
   }
 }

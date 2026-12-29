@@ -128,6 +128,7 @@ export function RunInspector({ run, close, compact }: { run: Run; close: () => v
       <button type="button" onClick={close}>Close ×</button>
     </div>
     <div className="run-inspector-body">
+      <p>Conversation mode · {run.agentMode??'Agent'}</p>
       {run.context && <ContextDetails view={run.context} compact={compact}/>}
       <dl>
         <dt>Status</dt><dd>{runStatus[run.state]}</dd>

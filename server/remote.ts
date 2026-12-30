@@ -49,7 +49,7 @@ export function ingress(req:IncomingMessage,origin:string) {
 
 const mime:Record<string,string>={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml'}
 const backend={inspect,identify,serve,released,trustedProxy,asset:(path:string)=>readFile('dist'+path)}
-type Watch={id:string;token:string;stop:()=>void}
+type Watch={id:string;token:string;mode:typeof agentModes[number];stop:()=>void}
 
 export class Remote {
   private service:Service
@@ -180,6 +180,7 @@ export class Remote {
         if(action==='modes') {
           check(Array.isArray(data.allowedModes) && data.allowedModes.every(isAgentMode))
           a.save({allowedModes:agentModes.filter(mode=>data.allowedModes.includes(mode))})
+          for(const watch of this.streams) if(!a.allowedModes.includes(watch.mode)) watch.stop()
         } else if(action==='disable') {
           this.cancel()
           try {a.disable()} finally {await this.stop()}
@@ -300,7 +301,7 @@ export class Remote {
     const request=a.request(data)
     req.socket.setTimeout(650000)
     const stop=()=>{this.service.cancelRemote(token);res.destroy()}
-    const watch={id,token,stop}
+    const watch={id,token,mode,stop}
     this.streams.add(watch)
     let checking=false
     const timer=setInterval(()=>{

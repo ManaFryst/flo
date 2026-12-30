@@ -15,7 +15,7 @@ For example, `http://127.0.0.1:8097/v1` still refers to the host. The remote bro
 
 ## Access and recovery
 
-**Settings → Remote → Allowed remote modes** is host-only. All modes start enabled. Changes apply to subsequent runs; a disallowed choice returns an error. An older client that omits the mode requests Agent. No mode enables remote commands or MCP. Restrict devices to Chat and Plan to prevent workspace changes through Flo.
+**Settings → Remote → Allowed remote modes** is host-only. All modes start enabled. Removing a mode cancels active remote runs using it and blocks new ones. An older client that omits the mode requests Agent. No mode enables remote commands or MCP. Restrict devices to Chat and Plan to prevent workspace changes through Flo.
 
 - **Sign out** invalidates the current browser session. **Revoke sessions** invalidates all sessions and pending pairing for a device. Uncheck approval to block even the pairing page. Revocation stops affected streams and cancels their runs. Completed side effects cannot be undone.
 - **Disable** stops the gateway and clears sessions and codes; approvals and provider shares remain. **Restart** reapplies the port. On startup Flo attempts to restore enabled access. If Serve stops or status checks fail, check login, version, HTTPS, operator permissions, port conflicts and the build, then refresh and restart. A hard process crash can leave a foreground child or stale mapping; inspect `tailscale serve status --json` privately and resolve only the affected mapping. Never reset unrelated services.

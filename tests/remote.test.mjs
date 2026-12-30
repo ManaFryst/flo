@@ -207,7 +207,7 @@ test('failed identity checks and lost connections prevent inference without repl
   assert.equal(events.at(-1).run.iterations,0)
   assert.equal(events.at(-1).run.state,'failed')
 })
-test('device revocation ends a live host stream; remote tools exclude execution, MCP and extra scopes',async t=>{
+for(const reason of ['device','mode']) test(`${reason} revocation ends a live host stream; remote tools exclude execution, MCP and extra scopes`,async t=>{
   const {send,pair,admin,service}=await gateway(t)
   const cookie=await pair()
   const provider=createServer(async(req,res)=>{
@@ -229,7 +229,9 @@ test('device revocation ends a live host stream; remote tools exclude execution,
   const response=send('/api/run',{id:crypto.randomUUID(),providerId:'p',model:{id:'m'},thread:'t',mode:'auto',generation:{stream:true},prompt:'',history:[{role:'user',content:'Test'}]},{cookie})
   await started
   const active=service.current
-  await admin({action:'device',id:peer.id,approved:false})
+  await admin({action:'modes',allowedModes:['Agent','Plan']})
+  assert.equal(active.signal.aborted,false)
+  await admin(reason==='device'?{action:'device',id:peer.id,approved:false}:{action:'modes',allowedModes:['Plan']})
   assert.equal((await response).status,'revoked')
   assert.equal(active.signal.aborted,true)
   await service.active

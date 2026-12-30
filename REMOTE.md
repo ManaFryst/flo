@@ -24,6 +24,8 @@ For example, `http://127.0.0.1:8097/v1` still refers to the host. The remote bro
 
 ## Trust boundary
 
+Paired browsers can upload and read [media](MEDIA.md) under their current session. The binary upload route has its own file limits; ordinary run limits are unchanged. The host applies the shared model's image and video settings. Re-share after changing them. Revoking a session also ends its access to media.
+
 Flo binds a dedicated IPv4 listener on `127.0.0.1:0` and keeps the OS-assigned port open. It starts [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) in the foreground with `tailscale serve --https=<external-port> http://127.0.0.1:<assigned-port>`. This target works with [Linux operator permissions](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission). Flo rejects occupied ports, Funnel on the selected port and unexpected foreground mappings. No LAN listener, generic proxy, Vite endpoint, administrative API or static workspace is available through this gateway.
 
 `setpriv` sets a parent-death signal on the child without changing privileges. Flo stops only its own child, closes active connections and keeps the port reserved during mapping removal. If removal cannot be verified, the gateway rejects traffic until cleanup can be retried. Abrupt process or daemon failure can still leave a stale mapping. Check Serve status after a crash before reusing ports.

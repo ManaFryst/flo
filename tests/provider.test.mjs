@@ -1,8 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { consume, normalizeUrl, payload, describe } from '../src/provider.ts'
+import { consume, normalizeUrl, payload, describe, openAI } from '../src/provider.ts'
 import { splitThinking } from '../src/reasoning.ts'
 import { context } from '../src/domain.ts'
+
+test('video wire format stays out of summaries and inspector attempts',async()=>{
+  const sent=[],attempts=[]
+  const req={url:'https://example.org/v1',key:'',model:{id:'example',video:true},
+    messages:[{role:'user',content:'Watch',media:[{hash:'fixture',size:3,type:'video/mp4'}]}],
+    generation:{stream:false},signal:AbortSignal.timeout(5000),resolveMedia:async()=> 'YWJj',
+    onAttempt:b=>attempts.push(b),fetcher:async(_,init)=>{
+      sent.push(JSON.parse(init.body))
+      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'ok'}}]})
+    }}
+  await openAI.complete(req,()=>{})
+  assert.deepEqual(sent[0].messages[0].content[0],{type:'input_video',input_video:{data:'YWJj'}})
+  await openAI.complete({...req,summary:true,resolveMedia:()=>assert.fail()},()=>{})
+  assert.deepEqual(sent[1].messages,[{role:'user',content:'Watch\n[Video]'}])
+  assert.ok(!JSON.stringify(attempts).includes('YWJj'))
+  await assert.rejects(openAI.complete({...req,model:{id:'plain'}},()=>{}),/disabled/)
+  assert.equal(sent.length,2)
+})
 
 test('base URL normalization preserves provider prefixes', () => {
   for (const suffix of ['', '/', '/v1/', '/v1/v1/models', '/v1/chat/completions/']) {

@@ -31,11 +31,56 @@ async function fixture(t) {
   t.after(async () => { await service.close(); rmSync(dir, {recursive:true,force:true}) })
   const origin = await listen(t, (req,res) => service.handle(req,res))
   const api = (route, data, headers={}) => fetch(`${origin}/api/${route}`, {
-    method: data ? 'POST' : 'GET', body: JSON.stringify(data),
+    method: data ? 'POST' : 'GET', body: Buffer.isBuffer(data)?data:JSON.stringify(data),
     headers: { origin, 'sec-fetch-site':'same-origin', 'x-flo':'1', 'content-type':'application/json', ...headers },
   })
   return { api, service, dir:service.journal.files.directory }
 }
+
+test('host enforces discovered media and overrides; only inference receives bytes',async t=>{
+  const {api,service}=await fixture(t)
+  const received=[]
+  const url=await listen(t,async(req,res)=>{
+    if(req.url==='/v1/models') return res.end(JSON.stringify({data:[{id:'vision',input_modalities:['image']},{id:'plain'}]}))
+    const chunks=[]
+    for await(const chunk of req) chunks.push(chunk)
+    received.push(JSON.parse(Buffer.concat(chunks)))
+    res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'fixture'}}],usage:{prompt_tokens:512,completion_tokens:3}}))
+  })
+  const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000100000001008020000009091683600000009704859730000000100000001004f25c4d60000001749444154789c63fccb401a602151fda886510d434803006800013bf5a029020000000049454e44ae426082','hex')
+  const upload=await api('media',png,{'content-type':'application/octet-stream'})
+  assert.equal(upload.status,200)
+  const ref=await upload.json()
+  const bytes=Buffer.from(await (await api('media/'+ref.hash)).arrayBuffer()).toString('base64')
+  assert.ok(bytes.length>40)
+  const user={role:'user',content:'Describe',media:[ref]}
+  const run=(id,history=[user],agentMode='Chat')=>api('run',{url,key:'',model:{id,image:true,video:true},history,agentMode,
+    id:crypto.randomUUID(),providerId:'p',provider:'Example',thread:'fixture',mode:'disabled',generation:{stream:false},prompt:''})
+  assert.equal((await run('vision')).status,400)
+  assert.equal((await api('discover',{url,key:''})).status,200)
+  assert.equal((await run('plain')).status,400)
+  assert.equal((await run('vision',[{...user,media:Array(5).fill(ref)}])).status,400)
+  assert.equal(received.length,0)
+  for(const mode of ['Chat','Plan','Agent']) {
+    const response=await run('vision',[user],mode)
+    const text=await response.text()
+    assert.equal(response.status,200)
+    assert.ok(!text.includes(bytes))
+    assert.ok(!JSON.stringify(service.journal.records).includes(bytes))
+    const final=JSON.parse(text.trim().split('\n').at(-1)).run
+    assert.equal(final.usage.input,512)
+    assert.equal(final.context.breakdown.media,1024)
+    assert.equal(received.at(-1).messages.at(-1).content[0].image_url.url,`data:${ref.type};base64,${bytes}`)
+  }
+  const follow=[user,{role:'assistant',content:'ok'},{role:'user',content:'next'}]
+  await (await run('plain',follow)).text()
+  assert.ok(received.at(-1).messages.every(m=>typeof m.content==='string'))
+  assert.match(received.at(-1).messages.at(-3).content,/Image omitted/)
+  assert.equal((await api('media-models',{url,providerId:'p',modes:{vision:{image:'disabled'},plain:{image:'enabled'}}})).status,200)
+  assert.equal((await run('vision')).status,400)
+  await (await run('plain')).text()
+  assert.ok(Array.isArray(received.at(-1).messages.at(-1).content))
+})
 
 test('same-origin service requires browser metadata; no direct dispatch or unconfirmed launch', async t => {
   const {api} = await fixture(t)

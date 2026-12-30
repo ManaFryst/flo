@@ -1,10 +1,12 @@
-# Flo v0.4.1 — Agent Modes
+# Flo v0.4.2 — Snapshot quota and media input
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
 **Remote access is off by default.** To use a trusted device on your tailnet, build the app and open **Settings → Remote** on the host. Review [setup, device approvals, certificate disclosure and limitations](REMOTE.md) before enabling. Share only the models you want to use. Inference still runs through the host. Conversations stay in each browser. Remote commands and MCP are unavailable.
 
 **Settings → Context** controls token budgets, measurement, tool selection and foreground compaction for the selected model. Click the context count in chat to inspect requests and usage or choose **Compact now**. See [context management](CONTEXT.md) for limits, data retention and compatibility.
+
+**Media input:** refresh models in provider settings, then attach images or a short video in any conversation mode. See [formats, private storage and sharing](MEDIA.md). Offline commands now require unprivileged FUSE and a C compiler for the [512 MiB cumulative write limit](SANDBOX.md).
 
 ## Conversation modes
 

@@ -88,16 +88,21 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
     } catch (error) { report(error instanceof Error ? error.message : describe(error)) }
     finally { wait(false); clearTimeout(timeout) }
   }
-  function save() {
+  async function save() {
     try {
       const saved = { ...item, url: normalizeUrl(item.url), name: item.name.trim(), model: item.model.trim() }
       if (!saved.name) return report('Enter a provider name.')
+      if(saved.mediaModes || initial.mediaModes) {
+        wait(true)
+        await endpoint('media-models',{url:saved.url,providerId:saved.id,modes:saved.mediaModes??{}})
+      }
       credentials.save(saved.id, saved.url, key.trim())
       const providers = exists ? settings.providers.map(p => p.id === saved.id ? saved : p) : [...settings.providers, saved]
       const next = { ...settings, providers }
       update({ ...next, selected: selectedProvider(next)?.id ?? '' })
       close()
-    } catch (error) { report(describe(error)) }
+    } catch (error) { report(error instanceof Error?error.message:describe(error)) }
+    finally {wait(false)}
   }
   function remove() {
     if (!confirm(`Remove ${item.name} and its saved key?`)) return
@@ -114,7 +119,7 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
       <label>Base URL<input type="url" placeholder="http://127.0.0.1:8080/v1" value={item.url}
         onChange={e => {
           setKey('')
-          set({ ...item, url: e.target.value, models: [],contexts:undefined })
+          set({ ...item, url: e.target.value, models: [],contexts:undefined,mediaModes:undefined })
           report('')
         }}/></label>
       <label>API key<input type="password" autoComplete="off" value={key} placeholder="Optional · this tab only"
@@ -125,6 +130,15 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
         <option value="auto">Auto</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option>
       </select></label>
       <small>Auto uses advertised parameters when available. Otherwise it tries native tools when connected.</small>
+      {(['image','video'] as const).map(kind=><label key={kind}>{kind==='image'?'Image input':'Video input'}
+        <select disabled={!item.model} value={item.mediaModes?.[item.model]?.[kind]??'auto'}
+          onChange={e=>set({...item,mediaModes:{...item.mediaModes,[item.model]:{
+            ...item.mediaModes?.[item.model],[kind]:e.target.value}}})}>
+          <option value="auto">Auto · {item.models.find(m=>m.id===item.model)?.[kind]?'on':'off'}</option>
+          <option value="enabled">Enabled</option><option value="disabled">Disabled</option>
+        </select>
+      </label>)}
+      <small>Refresh models to detect input support. Auto keeps unadvertised media off. Attachments go to the selected provider.</small>
       <label>Enabled<input type="checkbox" checked={item.enabled} onChange={e => set({ ...item, enabled: e.target.checked })}/></label>
       <div className="tools">
         <button onClick={() => check(false)}>Test connection</button>

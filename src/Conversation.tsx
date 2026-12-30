@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { greeting, hello, installation, type Turn } from './chat'
 import { barProgress, clamp, mask, sample } from './motion'
 import { Entries } from './Entries'
+import { Attachments } from './Attachments'
 import {agentModes,isAgentMode} from './modes'
 import type { Live } from './ChatControls'
 
@@ -58,6 +59,8 @@ type Props = {
 export function Conversation({ p, age, turns, draft, change, send, input, reduced, disabled, live }: Props) {
   const log = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const picker = useRef<HTMLInputElement>(null)
+  const dragDepth = useRef(0)
   const chat = live?.chat
   const bar = barProgress(p, disabled)
   const remaining = clamp((p - 3) / 8)
@@ -69,6 +72,9 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
   const info=chat?.current.compact??(latest?.role==='assistant'?latest.run:undefined)
   const cp=info?.context?.checkpoint
   const [notice,showNotice]=useState('')
+  const [dragging, setDragging] = useState(false)
+  const hasDraft = !!draft.trim() || !!chat?.media.length
+  const canSend = hasDraft && !busy && !missingModel && !chat?.uploading && !chat?.draftMediaError
   useEffect(()=>{
     if(!cp || !info?.context?.compacted || Date.now()-Date.parse(cp.time)>6000) return
     showNotice(cp.id)
@@ -76,7 +82,7 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
     return ()=>window.clearTimeout(timer)
   },[cp?.id,info?.context?.compacted])
   function submit() {
-    if (busy || disabled || missingModel || !draft.trim()) return
+    if (disabled || !canSend) return
     send()
   }
 
@@ -139,14 +145,63 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
       chat?.current.compact?.error ? <div className="editing" role="alert">{chat.current.compact.error}</div> :
       cp && cp.id===notice && !draft && <div className="editing" role="status">Context compacted · ~{cp.before.tokens} → ~{cp.after.tokens}</div>}
     {chat?.editing && <div className="editing">Editing replaces later messages. <button onClick={() => chat.startEdit()}>Cancel</button></div>}
-    {missingModel && draft.trim() && <div className="editing" role="status">
+    {missingModel && hasDraft && <div className="editing" role="status">
       {live?.refreshModels ? 'Share a model on the host in Settings → Remote, then tap Refresh models.'
         : chat?.provider ? 'Choose a model above to send.' : 'Configure a provider above to send.'}
     </div>}
-    <form onSubmit={event => { event.preventDefault(); submit() }}>
+    {chat && <Attachments items={chat.media} remove={chat.removeMedia}/>}
+    {chat?.uploading && <div className="editing" role="status">Uploading attachments…</div>}
+    {dragging && chat?.attachReason && !chat.uploading &&
+      <div className="editing attachment-notice" role="status">{chat.attachReason}</div>}
+    {chat?.historyMediaNotice && <div className="editing attachment-notice" role="status">{chat.historyMediaNotice}</div>}
+    {chat?.draftMediaError && <div className="editing attachment-notice" role="status">{chat.draftMediaError}</div>}
+    {chat?.mediaError && <div className="editing attachment-notice" role="alert">{chat.mediaError}</div>}
+    <form className={dragging ? 'attachment-drop' : undefined}
+      onSubmit={event => { event.preventDefault(); submit() }}
+      onDragEnter={event => {
+        if (!chat || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={event => {
+        if (!chat || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = chat.attachReason ? 'none' : 'copy'
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDrop={event => {
+        if (!chat || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        void chat.attach(Array.from(event.dataTransfer.files))
+      }}>
+      {chat && <>
+        <input type="file" ref={picker} hidden multiple accept={chat.mediaAccept}
+          onChange={event => {
+            void chat.attach(Array.from(event.currentTarget.files ?? []))
+            event.currentTarget.value = ''
+          }}/>
+        <button type="button" className="attach-button" aria-label="Attach media"
+          aria-disabled={!!chat.attachReason} title={chat.attachReason || 'Attach media'}
+          onClick={() => chat.attachReason ? chat.explainAttachment() : picker.current?.click()}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+            <path d="M9 13.5l6.4-6.4a2.1 2.1 0 0 1 3 3l-8 8a3.6 3.6 0 0 1-5.1-5.1l8.2-8.2"/>
+          </svg>
+        </button>
+      </>}
       <textarea rows={1} ref={input} value={draft} placeholder="Message" aria-label="Message" enterKeyHint="enter"
         style={p < 10 ? { clipPath: `inset(0 calc(100% - ${sample(p,[0,0,0,1,2,3,4,5,6,7,8]) * .6}em) 0 0)` } : undefined}
         onChange={e => change(e.target.value)}
+        onPaste={event => {
+          if (!chat || !event.clipboardData.files.length) return
+          if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+          void chat.attach(Array.from(event.clipboardData.files))
+        }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing &&
               !window.matchMedia('(pointer: coarse)').matches) {
@@ -162,7 +217,7 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
         {agentModes.map(mode=><option key={mode}>{mode}</option>)}
       </select>}
       {chat?.busy ? <button type="button" onClick={chat.stop}>Stop</button> :
-      <button disabled={!draft.trim() || busy || missingModel} onMouseDown={event => event.preventDefault()}>
+      <button disabled={!canSend} onMouseDown={event => event.preventDefault()}>
         <span style={mask(p,[6,6,6,5,4,4,3,2,1,0])}>Send ↑</span>
       </button>}
     </form>

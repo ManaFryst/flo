@@ -5,6 +5,7 @@ import { Copy } from './Copy'
 import type { Live } from './ChatControls'
 import type { Message } from './domain'
 import { ToolTrace } from './Execution'
+import { Attachments } from './Attachments'
 
 const Content = lazy(() => import('./Markdown').then(module => ({ default: module.RichText })))
 
@@ -17,7 +18,7 @@ export function Entries({ chat, focus }: Live) {
       streaming={last && chat.busy} retry={last && !chat.busy ? chat.send : undefined}
       decide={last && chat.busy && m.role === 'assistant' && m.run?.state === 'awaiting_approval' ? chat.decide : undefined}
       resume={last && !chat.busy && m.role === 'assistant' && m.run?.state === 'limit_reached' ? chat.resume : undefined}
-      disabled={!chat.provider?.model || !!chat.editing}/>
+      disabled={!chat.provider?.model || !!chat.editing || chat.uploading}/>
   })
 }
 
@@ -62,7 +63,8 @@ const Entry = memo(function Entry({ m, busy, streaming, disabled, retry, decide,
     const runSources = m.role === 'assistant' ? m.run?.sources : undefined
     const sources = useMemo(() => safeSources(runSources), [runSources])
     if (m.role === 'user') return <div className="entry user">
-      <div>{m.content}</div>
+      {m.content && <div>{m.content}</div>}
+      {m.media?.length ? <Attachments items={m.media}/> : null}
       <div className="actions">
         <button disabled={busy} onClick={() => edit(m)}>Edit</button>
       </div>

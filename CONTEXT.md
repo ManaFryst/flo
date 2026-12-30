@@ -48,6 +48,10 @@ The private host file `contexts.json` is replaced atomically. It holds totals fo
 
 Run `npm test`, `npm run build` and, with Flo running locally, `python tests/context.py` in a Playwright environment. Browser fixtures intercept API traffic. For live acceptance use synthetic data and an already loaded model. Compare generic, calibrated and rendered counts to reported input for prose, code, JSON, multilingual text, reasoning and tool exchanges. Record schema bytes, first output, prefill, elapsed time, cache counts and answer correctness. Repeat in reversed mode order. Treat cache state as unknown without telemetry. For retention, lower the application threshold below measured input, verify a summary request occurred and compare identifiers, paths, constraints, decisions, errors, prior actions and pending work before and after. Do not infer retention from an uncompacted answer.
 
+## Media accounting
+
+For [media input](MEDIA.md), Flo estimates the visual portion separately, skips text-only tokenizer diagnostics and uses returned prompt usage for calibration. Summaries contain text placeholders only. Original references remain in browser history.
+
 ## Design references
 
 - [OpenCode V2](https://github.com/anomalyco/opencode/tree/9161ad38e2d982a393acfc00117d74e246364631), `packages/core/src/session/compaction.ts`, `session/usage.ts` and `specs/v2/session.md`: matching-model usage anchors, incremental estimates, separate cache and reasoning categories, 15% buffer with a conditional 16K floor, recent history and overflow recovery. Its background path can reuse a cached prefix and hold a summary until needed. Flo keeps inference sequential and scales the reserve down for small windows.

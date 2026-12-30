@@ -278,12 +278,13 @@ export class Remote {
     if(!paired) return res.writeHead(401).end()
     a.seen(id)
     if(route==='/api/providers' && req.method==='GET') return res.end(JSON.stringify(a.providers()))
-    check(req.method==='POST' && ['/api/run','/api/decision','/api/stop','/api/logout'].includes(route))
-    const data=await body(req,route==='/api/run'?2_000_000:2048)
     const verify=async()=>{
       const current=await this.resolve(ip,epoch)
       check(current.id===id && a.valid(current.net,id,token) && !res.destroyed)
     }
+    if(route==='/api/media'||route.startsWith('/api/media/')) return this.service.serveMedia(req,res,token,verify)
+    check(req.method==='POST' && ['/api/run','/api/decision','/api/stop','/api/logout'].includes(route))
+    const data=await body(req,route==='/api/run'?2_000_000:2048)
     await verify()
     if(route==='/api/logout') {
       a.logout(id,token)

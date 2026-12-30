@@ -45,8 +45,12 @@ export function budget(model:Model,c:ContextSettings,requested?:number,runtime?:
 
 // Serialization includes role markers, call arguments and schemas. This is
 // deliberately an approximation, even when the template endpoint responds.
+export function mediaEstimate(messages:import('../src/domain.ts').InputMessage[]) {
+  return messages.reduce((n,m)=>n+(m.media?.reduce((sum,r)=>sum+
+    (r.type.startsWith('video/')?Math.ceil(r.duration||1)*512:1024),0)??0),0)
+}
 export function generic(body:any) {
-  return 4+body.messages.reduce((n:number,m:unknown)=>n+4+estimate(JSON.stringify(m)),0)
+  return 4+mediaEstimate(body.messages)+body.messages.reduce((n:number,m:unknown)=>n+4+estimate(JSON.stringify(m)),0)
     +(body.tools?.length?estimate(JSON.stringify(body.tools)):0)
 }
 type Anchor={prefix:string;length:number;tokens:number;ratio:number}
@@ -109,7 +113,7 @@ export class Meter {
   }
   async measure(body:any,signal:AbortSignal):Promise<Count> {
     const fallback=this.fallback(body)
-    if(!this.template || this.mode==='estimate') return fallback
+    if(!this.template || this.mode==='estimate' || body.messages.some((m:any)=>m.media)) return fallback
     const id=digest(body)
     try {
       let local=this.memo.get(id)

@@ -4,6 +4,8 @@ import type { Definition, Generation, InputMessage, Model, Provider, ToolCall, U
 export type Delta = { content: string; reasoning: string; model?: string }
 type Destination = { url: string; key: string; signal: AbortSignal; fetcher?: typeof fetch }
 export type Request = Destination & {
+  resolveMedia?:(hash:string)=>Promise<string>
+  authorizeMedia?:()=>Promise<void>
   includeUsage?:boolean
   onUsage?:(usage:Usage)=>void
   onAttempt?:(body:unknown)=>void
@@ -102,6 +104,34 @@ async function request({ url, key, signal, fetcher }: Destination, body?: object
 
 function parse(text: string) {
   try { return JSON.parse(text) } catch { throw malformed() }
+}
+
+export function placeholders(message:InputMessage):InputMessage {
+  if(!message.media) return message
+  const {media,...plain}=message
+  return {...plain,content:[plain.content,...media.map(m=>m.type.startsWith('video/')?'[Video]':'[Image]')].filter(Boolean).join('\n')}
+}
+
+async function wireMessages(req:Request) {
+  const result=[]
+  let bytes=0
+  for(const message of req.messages) {
+    if(!message.media) {result.push(message);continue}
+    if(req.summary) {result.push(placeholders(message));continue}
+    if(!req.resolveMedia || message.role!=='user') throw incompatible()
+    const content=[]
+    for(const ref of message.media) {
+      const video=ref.type.startsWith('video/')
+      if(!(video?req.model.video:req.model.image)) throw new ProviderError('Media input is disabled for this model.')
+      if((bytes+=ref.size)>128*1024*1024) throw new ProviderError('Retained media exceeds 128 MiB. Compact the conversation or start a new chat.')
+      const data=await req.resolveMedia(ref.hash)
+      content.push(video?{type:'input_video',input_video:{data}}:
+        {type:'image_url',image_url:{url:`data:${ref.type};base64,${data}`}})
+    }
+    if(message.content) content.push({type:'text',text:message.content})
+    result.push({role:'user',content})
+  }
+  return result
 }
 
 export function payload(model: Model, messages: InputMessage[], generation: Generation, tools?: Definition[], toolChoice?: 'auto', includeUsage?:boolean) {
@@ -326,12 +356,31 @@ export const openAI: Adapter = {
     const response = await request(target)
     const data = parse(await response.text())?.data
     if (!Array.isArray(data)) throw malformed()
-    return data.map(item => {
+    const models:Model[]=data.map(item => {
       if (typeof item?.id !== 'string' || !item.id) throw malformed()
+      const inputs=item.architecture?.input_modalities??item.input_modalities??item.modalities?.input
       return { id: item.id, supported: Array.isArray(item.supported_parameters) ? item.supported_parameters : undefined,
+        image:Array.isArray(inputs)?inputs.includes('image'):item.modalities?.vision===true,
+        video:Array.isArray(inputs)?inputs.includes('video'):item.modalities?.video===true,
         contextLength:count(item.context_length),inputLimit:count(item.max_input_tokens),outputLimit:count(item.max_output_tokens),
         reasoning:item.reasoning?.supported_efforts?.length?true:undefined,basalt:item.owned_by==='basalt'||undefined }
     })
+    const base=new URL(normalizeUrl(target.url))
+    if(target.fetcher && base.pathname==='/v1' && ['127.0.0.1','[::1]'].includes(base.hostname) && models.some(m=>m.basalt)) {
+      try {
+        const response=await target.fetcher(new URL('/props',base),{redirect:'error',signal:target.signal,
+          headers:target.key?{Authorization:`Bearer ${target.key}`}:{}})
+        if(response.ok) {
+          const props=await response.json()
+          const active=models.find(m=>m.basalt && m.id===props.model_alias)
+          if(active && props.basalt && !props.is_sleeping) {
+            active.image=props.modalities?.vision===true
+            active.video=props.modalities?.video===true
+          }
+        } else void response.body?.cancel()
+      } catch {target.signal.throwIfAborted()}
+    }
+    return models
   },
   async complete(req, update) {
     const usingTools = Boolean(req.tools?.length)
@@ -339,14 +388,19 @@ export const openAI: Adapter = {
     if(req.summary && req.model.basalt && req.model.reasoning) Object.assign(body,{reasoning_effort:'none'})
     req.onAttempt?.(body)
     let response
-    try {response=await request(req,body,usingTools)}
+    const send=async()=>{
+      const messages=await wireMessages(req)
+      if(req.messages.some(m=>m.media?.length)) await req.authorizeMedia?.()
+      return request(req,{...body,messages},usingTools)
+    }
+    try {response=await send()}
     catch(error) {
       if(!(error instanceof UnsupportedUsage)) throw error
       await req.beforeRetry?.()
       req.signal.throwIfAborted()
       delete body.stream_options
       req.onAttempt?.(body)
-      response=await request(req,body,usingTools)
+      response=await send()
     }
     const completion = await consume(response, update, req.generation.stream, usingTools,req.onUsage??(()=>{}),req.summary)
     if (!usingTools && completion.calls.length) throw incompatible()

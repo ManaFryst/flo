@@ -1,8 +1,8 @@
 import type {ContextSettings,Definition,Generation,InputMessage,Model,Usage} from '../src/domain.ts'
 import type {Attempt,Checkpoint,ContextView,Count,Run,Totals} from '../src/agentTypes.ts'
-import {ContextOverflow,openAI,payload,type Delta} from '../src/provider.ts'
+import {ContextOverflow,openAI,payload,placeholders,type Delta} from '../src/provider.ts'
 import {splitThinking} from '../src/reasoning.ts'
-import {budget,digest,estimate,generic,Meter,type Destination} from './measurement.ts'
+import {budget,digest,estimate,generic,mediaEstimate,Meter,type Destination} from './measurement.ts'
 import {bounded,redact,scrub} from './redact.ts'
 import {check,PublicError,type Files} from './persistence.ts'
 import type {Options} from './agent.ts'
@@ -11,6 +11,7 @@ import {canonical} from './registry.ts'
 import {modeInstructions,permittedIn} from './modes.ts'
 
 export type Config={
+  resolveMedia?:(hash:string)=>Promise<string>
   files:Files; scope:string; thread:string; dest:Destination; model:Model; summaryModel?:Model
   generation:Generation; settings:ContextSettings; manual:boolean; revisions:string[]
   boundaries?:Map<number,number>
@@ -105,6 +106,7 @@ export class Context {
     const elapsed=()=>Math.round(performance.now()-start)
     try {
       const result=await openAI.complete({...c.dest,signal,model,messages,tools,generation,summary,
+        resolveMedia:summary?undefined:c.resolveMedia,authorizeMedia:auth,
         toolChoice:model.supported?.includes('tool_choice')?'auto':undefined,
         includeUsage:!this.disabledUsage,beforeRetry:auth,
         onAttempt:body=>{
@@ -154,7 +156,7 @@ export class Context {
     const generation={stream:false,max_tokens:output}
     check(!model.supported || model.supported.some(s=>s==='max_tokens'||s==='max_completion_tokens'),
       'Summary model must accept an output limit.')
-    const material=observations(history.slice(start,end),1400,true)
+    const material=observations(history.slice(start,end).map(placeholders),1400,true)
     let text=this.saved?.text??''
     let usage:Usage|undefined
     view.compacting=true
@@ -263,7 +265,7 @@ export class Context {
         tools:tools.length?size(tools):0,checkpoint:this.saved?estimate(this.saved.text):0,
         history:size(messages.filter((m,i)=>i!==lastUser && m.role!=='tool' && m.role!=='system' && !(this.saved && i===head.length))),
         observations:size(messages.filter(m=>m.role==='tool')),input:lastUser<0?0:estimate(messages[lastUser].content),
-        template:4+4*messages.length}
+        media:mediaEstimate(messages),template:4+4*messages.length}
       if(limits.hard && view.count.tokens>limits.hard) {
         const fixed=view.breakdown.core+view.breakdown.prompt+view.breakdown.guidance
         throw new PublicError(fixed>limits.hard?'System instructions exceed the input budget.':

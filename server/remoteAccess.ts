@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { Provider } from '../src/domain.ts'
+import {effectiveModel} from '../src/domain.ts'
 import { normalizeUrl } from '../src/provider.ts'
 import { validateDestination } from './network.ts'
 import { check, Files } from './persistence.ts'
@@ -36,7 +37,8 @@ function providerShare(provider:Provider,key:string):Share {
     check(typeof id==='string' && id.length<=256)
     const m=provider.models.find(m=>m.id===id)
     const supported=m?.supported
-    return {id,contextLength:Number(m?.contextLength)||undefined,inputLimit:Number(m?.inputLimit)||undefined,
+    const {image,video}=effectiveModel(provider,id)
+    return {id,image,video,contextLength:Number(m?.contextLength)||undefined,inputLimit:Number(m?.inputLimit)||undefined,
       outputLimit:Number(m?.outputLimit)||undefined,basalt:m?.basalt===true,reasoning:m?.reasoning===true||undefined,
       supported:Array.isArray(supported)?supported.filter(x=>['tools','tool_choice','temperature','top_p','frequency_penalty','presence_penalty','max_tokens','max_completion_tokens'].includes(x)):undefined}
   })

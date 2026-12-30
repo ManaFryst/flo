@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
+import {join} from 'node:path'
 import { Agent } from './agent.ts'
 import {modeFor} from './modes.ts'
 import { Builtins } from './builtins.ts'
@@ -8,7 +9,9 @@ import { Files, Journal, check, PublicError } from './persistence.ts'
 import { destinationFetch } from './network.ts'
 import { describe, normalizeUrl, openAI } from '../src/provider.ts'
 import {digest,preferences} from './measurement.ts'
-import type { ContextSettings,Generation, InputMessage, Model } from '../src/domain.ts'
+import type { ContextSettings,Generation, InputMessage, Model, MediaRef } from '../src/domain.ts'
+import {MediaStore} from './media.ts'
+import {MediaPolicy,attachments} from './mediaPolicy.ts'
 import type { Decision } from '../src/agentTypes.ts'
 import type { Remote } from './remote.ts'
 
@@ -17,7 +20,7 @@ type RequestData = {
   context?:ContextSettings; manual?:boolean; summaryModel?:Model
   providerId: string; thread: string
   id: string; url: string; key: string; provider: string; model: Model; mode: string
-  generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; runId?: string; localData?: boolean}[]
+  generation: Generation; prompt: string; history: {role: 'user'|'assistant'; content: string; media?:MediaRef[]; runId?: string; localData?: boolean}[]
   approval: string; decision: Decision
 }
 
@@ -44,6 +47,8 @@ function target(data: RequestData) {
 }
 
 export class Service {
+  media:MediaStore
+  mediaPolicy:MediaPolicy
   capabilities: Capabilities
   journal: Journal
   current?: Agent
@@ -53,6 +58,8 @@ export class Service {
   builtins: Builtins
   changing = false
   constructor(files = new Files(), home?: string) {
+    this.media=new MediaStore(join(files.directory,'media'))
+    this.mediaPolicy=new MediaPolicy(files)
     this.capabilities = new Capabilities(files)
     this.journal = new Journal(files)
     this.builtins = new Builtins(files,this.capabilities.registry,home)
@@ -62,6 +69,23 @@ export class Service {
     await this.remote?.close()
     await this.active
     await this.capabilities.close()
+  }
+  async serveMedia(req:IncomingMessage,res:ServerResponse,token?:string,verify?:()=>Promise<void>) {
+    const owner=digest(['media',token])
+    if(req.method==='POST' && req.url==='/api/media') {
+      const ref=await this.media.upload(req,owner)
+      await verify?.()
+      return res.end(JSON.stringify(ref))
+    }
+    const match=/^\/api\/media\/([a-f0-9]{64})$/.exec(req.url??'')
+    check(req.method==='GET' && match)
+    const asset=await this.media.get(match[1],owner)
+    await verify?.()
+    if(!asset) return res.writeHead(404).end()
+    res.setHeader('Content-Type',asset.ref.type)
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Cache-Control','no-store')
+    return res.end(asset.bytes)
   }
   async handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store')
@@ -78,6 +102,7 @@ export class Service {
     const reply = (value: unknown) => res.end(JSON.stringify(value))
     try {
       await this.builtins.ready
+      if(req.url==='/api/media'||req.url?.startsWith('/api/media/')) return await this.serveMedia(req,res)
       if (req.url==='/api/remote' && this.remote) {
         check(req.method==='GET'||req.method==='POST')
         return reply(await this.remote.admin(req.method==='POST'?await body(req,256000):undefined))
@@ -87,6 +112,9 @@ export class Service {
       check(req.method === 'POST')
       const data = await body(req)
       switch (req.url) {
+        case '/api/media-models':
+          this.mediaPolicy.configure(normalizeUrl(data.url),data.providerId,data.modes)
+          return reply({})
         case '/api/builtins':
           check(!this.changing, 'Another configuration change is in progress.')
           this.changing = true
@@ -107,6 +135,7 @@ export class Service {
           try {
             const models = await openAI.discover({ ...dest, signal: AbortSignal.timeout(12000) })
             check(!dest.key || !JSON.stringify(models).includes(dest.key))
+            this.mediaPolicy.discover(dest.url,models)
             return reply(models)
           }
           catch (error) { throw new PublicError(describe(error)) }
@@ -141,14 +170,16 @@ export class Service {
   }
   private async start(data: RequestData, res: ServerResponse, peer?:{token:string;verify:()=>Promise<void>}) {
     check(!this.current && !this.changing, 'Another run or configuration change is active. Wait for completion.')
-    const { id, provider, prompt, generation, model, mode } = data
+    const { id, provider, prompt, generation, mode } = data
     const agentMode=modeFor(data.agentMode)
     check(typeof id === 'string' && /^[\da-f-]{36}$/.test(id) && !this.journal.find(id), 'Invalid or previously used run ID.')
-    check(typeof provider === 'string' && typeof prompt === 'string' && typeof model?.id === 'string' &&
+    check(typeof provider === 'string' && typeof prompt === 'string' && typeof data.model?.id === 'string' &&
       typeof generation?.stream === 'boolean' && ['auto','disabled','enabled'].includes(mode))
     check(Object.keys(generation).every(k => ['stream','temperature','top_p','max_tokens','frequency_penalty','presence_penalty'].includes(k)))
     const dest = target(data)
     check(typeof data.providerId === 'string' && typeof data.thread === 'string')
+    const model=peer?data.model:this.mediaPolicy.model(dest.url,data.providerId,data.model)
+    const owner=digest(['media',peer?.token])
     const scope = createHash('sha256').update(JSON.stringify([data.providerId, dest.url, model.id, data.thread,
       ...peer ? ['remote',peer.token] : []])).digest('hex')
     const allowed = mode !== 'disabled' && (mode === 'enabled' || !model.supported || model.supported.includes('tools'))
@@ -158,7 +189,7 @@ export class Service {
     const settings=preferences(data.context)
     const included=new Set<string>()
     let priorLocal = false
-    for (const { role, content, runId, localData } of data.history) {
+    for (const [index,{ role, content, runId, localData,media:items }] of data.history.entries()) {
       check((role === 'assistant' || role === 'user') && typeof content === 'string')
       const record = role === 'assistant' && runId ? this.journal.find(runId) : undefined
       if (localData || record?.run.localData) {
@@ -172,8 +203,12 @@ export class Service {
         included.add(record.run.id)
         history.push(...record.exchanges)
       }
-      if (content) history.push({role, content})
-      revisions.push(digest([role,content,runId,!!localData]))
+      if(items!==undefined) {
+        check(role==='user')
+        const {media,notes}=attachments(this.media,owner,model,items,index===data.history.length-1 && data.manual!==true)
+        if(content||notes.length||media.length) history.push({role,content:[content,...notes].filter(Boolean).join('\n'),...(media.length?{media}:{})})
+      } else if (content) history.push({role, content})
+      revisions.push(digest([role,content,runId,!!localData,...items?.map(m=>m.hash)??[]]))
     }
     check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
     res.setHeader('Content-Type', 'application/x-ndjson')
@@ -185,6 +220,11 @@ export class Service {
       secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer),
       authorize:peer?.verify,
       context:{files:this.journal.files,scope,thread:digest([data.thread,peer?.token]),dest,model,generation,
+        resolveMedia:async hash=>{
+          const asset=await this.media.get(hash,owner)
+          check(asset,'Attachment unavailable. Attach it again.')
+          return asset.bytes.toString('base64')
+        },
         settings,manual:data.manual===true,revisions,boundaries,priorLocal,
         summaryModel:!peer && settings.summaryModel && data.summaryModel?.id===settings.summaryModel?data.summaryModel:undefined},
       describe, checkpoint: record => this.journal.put({...record, scope}),

@@ -92,7 +92,7 @@ async function gateway(t) {
         res.on('aborted',()=>resolve({status:'revoked',text}))
       })
       req.on('error',reject)
-      req.end(data?JSON.stringify(data):undefined)
+      req.end(Buffer.isBuffer(data)?data:data?JSON.stringify(data):undefined)
     })
   }
   async function pair() {
@@ -105,6 +105,42 @@ async function gateway(t) {
   }
   return {service,net,admin,send,pair,adapter,gatewayPort,untrust:()=>{trusted=false}}
 }
+test('paired uploads require a live session, isolate readers and reject forged model support',async t=>{
+  const {pair,send,admin}=await gateway(t)
+  const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000100000001008020000009091683600000009704859730000000100000001004f25c4d60000001749444154789c63fccb401a602151fda886510d434803006800013bf5a029020000000049454e44ae426082','hex')
+  const cookie=await pair()
+  assert.equal((await send('/api/media',png)).status,401)
+  const upload=await send('/api/media',png,{cookie,'content-type':'image/png'})
+  assert.equal(upload.status,200)
+  const ref=JSON.parse(upload.text),path='/api/media/'+ref.hash
+  assert.equal((await send(path,null,{cookie})).status,200)
+  const {code}=await admin({action:'code',id:peer.id})
+  const second=(await send('/api/pair',{code})).cookie.split(';')[0]
+  assert.equal((await send(path,null,{cookie:second})).status,404)
+  await admin({action:'share',provider:{id:'p',name:'Fixture',url:'http://127.0.0.1:1/v1',model:'m',enabled:true,models:[]},key:''})
+  const run=()=>send('/api/run',{id:crypto.randomUUID(),providerId:'p',model:{id:'m',image:true},thread:'t',mode:'disabled',
+    generation:{stream:false},prompt:'',history:[{role:'user',content:'Test',media:[ref]}]},{cookie})
+  assert.equal((await run()).status,403)
+  let received
+  const model=createServer(async(req,res)=>{
+    const chunks=[]
+    for await(const chunk of req) chunks.push(chunk)
+    received=JSON.parse(Buffer.concat(chunks))
+    res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'Received'}}]}))
+  })
+  model.listen(0,'127.0.0.1')
+  await once(model,'listening')
+  t.after(()=>{model.closeAllConnections();model.close()})
+  await admin({action:'share',provider:{id:'p',name:'Fixture',url:`http://127.0.0.1:${model.address().port}/v1`,
+    model:'m',enabled:true,models:[{id:'m',image:true}]},key:''})
+  const result=await run()
+  assert.equal(result.status,200)
+  assert.match(received.messages.at(-1).content[0].image_url.url,/^data:image\/png;base64,/)
+  assert.ok(!result.text.includes('base64,'))
+  await admin({action:'revoke',id:peer.id})
+  assert.equal((await send(path,null,{cookie})).status,401)
+})
+
 test('only an unambiguous live root-owned reverse loopback tuple passes',()=>{
   const row='4: 0100007F:1F90 0100007F:20FB 01 00000000:00000000 00:00000000 00000000 0 0 12345'
   assert.equal(rootConnection(row,8080,8443),true)

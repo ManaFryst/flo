@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import type { Execution, Trace } from '../src/agentTypes.ts'
 import { snapshot, type Policy } from './filesystem.ts'
-import { sandbox, SandboxCleanupError, SandboxInitializationError } from './sandbox.ts'
+import { sandbox, SandboxCleanupError, SandboxInitializationError, SandboxQuotaError } from './sandbox.ts'
 import { check, PublicError } from './persistence.ts'
 import { streamingText, scrub } from './redact.ts'
 import type { Prepared, ToolSpec } from './registry.ts'
@@ -98,7 +98,8 @@ export class Commands {
             return
           }
           info.state = error instanceof SandboxInitializationError ? 'sandbox initialization failed' : 'infrastructure failure'
-          info.detail = error instanceof PublicError || error instanceof SandboxCleanupError || error instanceof SandboxInitializationError
+          if(error instanceof SandboxQuotaError) info.state='write quota exceeded'
+          info.detail = error instanceof PublicError || error instanceof SandboxCleanupError || error instanceof SandboxInitializationError || error instanceof SandboxQuotaError
             ? scrub(error.message,this.secrets) : 'Command infrastructure failed. Changes may not have been applied.'
         }).finally(() => { if (!this.closed) update() })
       this.jobs.set(info.id,{info,stop,done})
@@ -113,15 +114,19 @@ export class Commands {
   private async run(info: Execution, policy: Policy, source: string, command: string, readOnly: boolean,
     seconds: number, signal: AbortSignal, update: () => void, ask: boolean) {
     const start = performance.now()
-    const stage = await mkdtemp(join(policy.state,'command-'))
+    const job=crypto.randomUUID()
+    const dir=join(policy.state,`command-${process.pid}-${job}`)
+    await mkdir(dir,{mode:0o700})
+    const stage=join(dir,'snapshot')
     try {
+      await mkdir(stage,{mode:0o700})
       signal.throwIfAborted()
       const commit = await snapshot(policy,source,stage,signal,ask?[source]:[])
       signal.throwIfAborted()
       const chunks = {stdout:'',stderr:''}
       let last = 0
       try {
-        const result = await sandbox({root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
+        const result = await sandbox({job,root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
           onOutput: (stream, text) => {
             const remaining = 24000 - chunks[stream].length
             if (text.length > remaining) info.truncated = true
@@ -147,7 +152,7 @@ export class Commands {
       }
     } finally {
       info.duration = Math.round(performance.now()-start)
-      await rm(stage,{recursive:true,force:true})
+      await rm(dir,{recursive:true,force:true})
     }
   }
 }

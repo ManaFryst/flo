@@ -31,6 +31,14 @@ async function fixture(t) {
   }
 }
 
+test('exhausting scratch quota suppresses validated writeback even on zero exit',live,async t=>{
+  const {root,call}=await fixture(t)
+  await writeFile(join(root,'note'),'original')
+  const result=await call('exec_command',{command:'echo modified > note; for i in 1 2 3; do head -c 12582912 /dev/zero > /tmp/data; done; true'})
+  assert.equal(result.structuredContent.state,'write quota exceeded')
+  assert.equal(await readFile(join(root,'note'),'utf8'),'original')
+})
+
 test('command exit statuses preserve stdout, stderr and the actual code', live, async t => {
   const { call, root } = await fixture(t)
   for (const [command, state, exitCode] of [
@@ -88,7 +96,7 @@ test('snapshot writeback failure retains the workload exit code and both streams
   await writeFile(join(root, 'note'), 'original')
   const result = await call('exec_command', {
     command: `printf out; printf err >&2; printf changed > note
-      python3 -c 'import os; os.symlink("note", "unsafe")'
+      head -c 1048577 /dev/zero > oversized
       exit 17`,
   })
   const info = result.structuredContent

@@ -5,10 +5,34 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
-import { probeSandbox, sandbox } from '../server/sandbox.ts'
+import { probeSandbox, sandbox, SandboxQuotaError, recoverCommands } from '../server/sandbox.ts'
 
 const probe = await probeSandbox()
 const live = { skip: probe.available ? false : probe.detail }
+
+test('aggregate quota includes child processes, scratch, overwrites, deleted files and sparse growth',live,async t=>{
+  const {root}=await fixture(t)
+  for(const command of [
+    'head -c 40000 /dev/zero > first; (head -c 40000 /dev/zero > /tmp/child); true',
+    'head -c 40000 /dev/zero > repeat; head -c 40000 /dev/zero > repeat',
+    'head -c 40000 /dev/zero > old; rm old; head -c 40000 /dev/zero > new',
+    `python -c 'open("sparse","w").truncate(100000)'`,
+  ]) await assert.rejects(execute(root,command,{quotaBytes:65536}),SandboxQuotaError)
+  await assert.rejects(execute(root,'touch unsafe',{quotaBytes:0}),/quota/)
+  await assert.rejects(access(join(root,'unsafe')))
+  assert.notEqual((await execute(root,`python3 -c 'import os; os.symlink("first","unsafe")'`)).exitCode,0)
+  await assert.rejects(access(join(root,'unsafe')))
+})
+
+test('restart reclaims abandoned command staging after transient unit teardown',live,async t=>{
+  const {outer,root}=await fixture(t)
+  const stale=join(outer,'command-9999999-'+crypto.randomUUID())
+  await mkdir(stale)
+  await writeFile(join(stale,'partial'),'fixture')
+  await recoverCommands(outer)
+  await assert.rejects(access(stale))
+  await access(root)
+})
 
 test('sandbox availability is explicit and reports the pinned version', () => {
   assert.equal(probe.version, '0.179.0')

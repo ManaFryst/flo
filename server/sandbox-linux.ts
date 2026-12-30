@@ -18,7 +18,7 @@ const fileSize = 16 * 1024 * 1024
 const tasks = 32
 const openFiles = 128
 export const maxTimeoutMs = 120_000
-export const limits = '256 MiB RAM, no swap, 32 tasks, 1 CPU, 16 MiB per file, 128 descriptors, 32 MiB private temp, 256 KiB output, up to 120 s'
+export const limits = '256 MiB RAM, no swap, 32 tasks, 1 CPU, 512 MiB cumulative writes, 16 MiB per file, 128 descriptors, 32 MiB private temp, 256 KiB output, up to 120 s'
 
 const tools = [
   'bash', 'cat', 'chmod', 'cmp', 'cp', 'cut', 'date', 'dd', 'find', 'grep', 'head',
@@ -128,7 +128,7 @@ export function serviceArgs(unit: string, timeoutMs: number, marker: string) {
     '--', '/usr/bin/env', '-i', '/usr/bin/bash', '--noprofile', '--norc', '-c',
     // This fixed gate runs in the unit. Until it's fed an argv, nothing gets executed.
     'printf "%s\\n" "$$"; mapfile -d "" -t argv; [[ ${argv[-1]-} == "$2" ]] || exit 1; unset \'argv[-1]\'; exec "$1" "${argv[@]}" </dev/null',
-    'flo-gate', bubblewrap, marker,
+    'flo-gate', '/usr/bin/unshare', marker,
   ]
 }
 
@@ -175,11 +175,11 @@ export function commandArgs(mounts: string[], root: string, cwd: string, command
     '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'LANG', 'C.UTF-8',
     '--setenv', 'HOME', '/nonexistent', '--setenv', 'TMPDIR', '/tmp',
     '--setenv', 'PYTHONNOUSERSITE', '1', '--setenv', 'PYTHONDONTWRITEBYTECODE', '1',
-    '--size', String(32 * 1024 * 1024), '--perms', '1777', '--tmpfs', '/tmp',
+    '--bind', join(root,'t'), '/tmp',
     '--dev-bind', '/dev/null', '/dev/null', '--dev-bind', '/dev/zero', '/dev/zero',
     '--dev-bind', '/dev/urandom', '/dev/urandom',
     ...mounts,
-    readOnly ? '--ro-bind' : '--bind', root, '/workspace',
+    readOnly ? '--ro-bind' : '--bind', join(root,'w'), '/workspace',
     '--remount-ro', '/', '--chdir', cwd,
     '--', '/usr/bin/bash', '--noprofile', '--norc', '-c',
     '[[ $(/flo-codex --version) == "$1" ]] || exit 1; shift; exec -a codex-linux-sandbox /flo-codex "$@"',

@@ -62,10 +62,18 @@ to 120 seconds. Normal exit, cancellation and timeout require teardown of the
 entire unit, including detached descendants. If Flo cannot confirm cleanup,
 it rejects the result and disables further commands until the server restarts.
 
-There is no aggregate disk quota on a writable snapshot's host filesystem.
-Remote command tools remain disabled until a hard aggregate limit covers
-repeated writes and descendants, cleanup and restart checks pass, and the
-final sandbox receives independent review.
+Each launch needs `/usr/bin/cc`, libfuse3 development files, `/dev/fuse`,
+util-linux `unshare` and executable private staging. Flo builds `quota.c`
+and mounts it inside the unit's private user and mount namespaces. A
+single direct-I/O handler charges all descendants before backing writes:
+512 MiB cumulative including scratch (also capped at 32 MiB), sparse
+growth, overwrites and 4 KiB per create or rename. Initial snapshot bytes
+are free. Deletion never refunds credit. This measures logical writes;
+host filesystem metadata and allocation overhead vary. Links, preallocation
+and shared writable mappings are unsupported. Exhaustion prevents sync
+even if caught. Missing enforcement or completion evidence fails closed.
+Restart checks abandoned job units before removing their staging.
+Remote commands remain disabled pending independent review.
 
 Local command traces retain bounded stdout and stderr separately from
 initialization or infrastructure diagnostics. A normal nonzero exit can
@@ -73,9 +81,7 @@ still sync validated changes. Exit 127 with the shell's missing-command
 diagnostic is labeled separately; an explicit `exit 127` alone remains a
 nonzero exit. Timeout and cancellation skip normal writeback.
 
-The file-size, process and time limits constrain writes, and Flo validates
-the resulting snapshot before sync. They do not bound the total disk space
-that multiple files can occupy during execution. The caller must provide a
+Flo validates the resulting snapshot before sync. The caller must provide a
 private, single-use snapshot free of protected files, special entries,
 symlinks, hard links and nested mounts; validation and sync are outside the
 launcher.

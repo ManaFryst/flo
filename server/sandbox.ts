@@ -1,12 +1,16 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, join } from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {promisify} from 'node:util'
 import { StringDecoder } from 'node:string_decoder'
 import { commandArgs, groupIsEmpty, limits, managerEnv, maxTimeoutMs, prepareMounts, serviceArgs, verifyService, version } from './sandbox-linux.ts'
 
 type Stream = 'stdout' | 'stderr'
 type SandboxOptions = {
+  quotaBytes?:number
+  job?:string
   root: string
   cwd: string
   command: string
@@ -61,7 +65,31 @@ async function verifyTeardown(unit: string, group?: string) {
   return status != null && /^ActiveState=(?:inactive|failed)$/m.test(status) && /^ControlGroup=$/m.test(status)
 }
 
+const maxWrites=512*1024*1024
+export class SandboxQuotaError extends Error {}
+export async function recoverCommands(state:string) {
+  for(const name of await readdir(state)) {
+    const match=/^command-(\d+)-([a-f0-9-]{36})$/.exec(name)
+    if(!match) continue
+    try {process.kill(Number(match[1]),0);continue}
+    catch(error) {if((error as NodeJS.ErrnoException).code!=='ESRCH') throw error}
+    const unit=`flo-sandbox-${match[2]}.service`
+    await controlUnit(['stop',unit])
+    if(!await verifyTeardown(unit)) throw new SandboxCleanupError()
+    await rm(join(state,name),{recursive:true,force:true})
+  }
+}
+
 export async function sandbox(options: SandboxOptions): Promise<Result> {
+  const id=options.job??randomUUID()
+  const dir=options.job?resolve(options.root,'..','quota'):await mkdtemp('/tmp/flo-quota-')
+  if(options.job) await mkdir(dir,{mode:0o700})
+  try {
+    return await launch(options,id,dir)
+  } finally {await rm(dir,{recursive:true,force:true})}
+}
+
+async function launch(options: SandboxOptions,id:string,dir:string): Promise<Result> {
   const { command, readOnly, signal, onOutput, timeoutMs } = options
   if (cleanupUnverified) throw new SandboxCleanupError()
   if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
@@ -91,10 +119,20 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
   if (cleanupUnverified) throw new SandboxCleanupError()
   if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
 
-  const id = randomUUID()
+  const quota=options.quotaBytes??maxWrites
+  if(!Number.isSafeInteger(quota)||quota<1||quota>maxWrites) throw new SandboxInitializationError('Invalid command write quota.')
+  try {
+    await Promise.all(['mount','tmp'].map(name=>mkdir(join(dir,name),{mode:0o700})))
+    await promisify(execFile)('/usr/bin/cc',['-O2',fileURLToPath(new URL('./quota.c',import.meta.url)),'-lfuse3','-o',join(dir,'quota')],
+      {cwd:dir,env:{PATH:'/usr/bin:/bin',TMPDIR:dir},timeout:5000})
+  } catch {throw new SandboxInitializationError('Cannot build quota helper. Check C compiler and libfuse3 development files.')}
+  signal.throwIfAborted()
   const unit = `flo-sandbox-${id}.service`
   const marker = `flo-command-${id}`
-  const argv = commandArgs(mounts, root, workspaceCwd, command, readOnly, marker)
+  const mount=join(dir,'mount')
+  const argv = ['--map-current-user','--mount','--keep-caps',join(dir,'quota'),root,join(dir,'tmp'),mount,
+    readOnly?'read':'write',String(quota),join(dir,'status'),'/usr/bin/bwrap',
+    ...commandArgs(mounts, mount, workspaceCwd, command, readOnly, marker)]
   const input = `${argv.join('\0')}\0${id}\0`
 
   return new Promise<Result>((resolve, reject) => {
@@ -228,7 +266,12 @@ export async function sandbox(options: SandboxOptions): Promise<Result> {
         }
       }
       if (!failure && !stopped && state !== 'command') {
-        failure = new SandboxInitializationError('Sandbox did not start. Check systemd, unprivileged Bubblewrap and the pinned standalone Codex CLI.')
+        failure = new SandboxInitializationError('Sandbox did not start. Check systemd, unprivileged FUSE, Bubblewrap and the pinned standalone Codex CLI.')
+      }
+      if(!failure && !stopped) {
+        const result=await readFile(join(dir,'status'),'utf8').catch(()=>'')
+        if(result==='full') failure=new SandboxQuotaError('Command write quota exceeded. No changes applied.')
+        else if(result!=='done') failure=new SandboxInitializationError('Command quota verification failed.')
       }
       if (failure) reject(failure)
       else resolve({ exitCode, timedOut, truncated })

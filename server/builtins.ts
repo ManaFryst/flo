@@ -7,7 +7,7 @@ import { check, Files, PublicError } from './persistence.ts'
 import { Registry, type Registered, type Prepared } from './registry.ts'
 import { filesystemTools, planFile, validateScope, type Policy } from './filesystem.ts'
 import { Commands, commandTools } from './commands.ts'
-import { probeSandbox } from './sandbox.ts'
+import { probeSandbox,recoverCommands } from './sandbox.ts'
 import { publicQuery, search, searchTool, testSearch, type SearchConfig } from './search.ts'
 import { fetchTool, publicUrl, webFetch } from './webfetch.ts'
 import { scrub, redact } from './redact.ts'
@@ -97,7 +97,7 @@ export class Builtins {
     if (this.workspace) {
       try { await validateScope(this.policy,this.policy.root) } catch { this.workspace=false }
       if (this.workspace) {
-        try { this.sandbox = await probeSandbox() } catch { /* fail closed */ }
+        try { await recoverCommands(this.policy.state);this.sandbox = await probeSandbox() } catch { /* fail closed */ }
       }
     }
     this.refresh()

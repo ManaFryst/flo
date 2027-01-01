@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Files } from '../server/persistence.ts'
 import { Service } from '../server/service.ts'
-import {modeInstructions} from '../server/modes.ts'
 import { startMockHttp } from './fixtures/mcp-mock.mjs'
 import { streamingText } from '../server/redact.ts'
 
@@ -54,24 +53,22 @@ test('host enforces discovered media and overrides; only inference receives byte
   const bytes=Buffer.from(await (await api('media/'+ref.hash)).arrayBuffer()).toString('base64')
   assert.ok(bytes.length>40)
   const user={role:'user',content:'Describe',media:[ref]}
-  const run=(id,history=[user],agentMode='Chat')=>api('run',{url,key:'',model:{id,image:true,video:true},history,agentMode,
+  const run=(id,history=[user])=>api('run',{url,key:'',model:{id,image:true,video:true},history,
     id:crypto.randomUUID(),providerId:'p',provider:'Example',thread:'fixture',mode:'disabled',generation:{stream:false},prompt:''})
   assert.equal((await run('vision')).status,400)
   assert.equal((await api('discover',{url,key:''})).status,200)
   assert.equal((await run('plain')).status,400)
   assert.equal((await run('vision',[{...user,media:Array(5).fill(ref)}])).status,400)
   assert.equal(received.length,0)
-  for(const mode of ['Chat','Plan','Agent']) {
-    const response=await run('vision',[user],mode)
-    const text=await response.text()
-    assert.equal(response.status,200)
-    assert.ok(!text.includes(bytes))
-    assert.ok(!JSON.stringify(service.journal.records).includes(bytes))
-    const final=JSON.parse(text.trim().split('\n').at(-1)).run
-    assert.equal(final.usage.input,512)
-    assert.equal(final.context.breakdown.media,1024)
-    assert.equal(received.at(-1).messages.at(-1).content[0].image_url.url,`data:${ref.type};base64,${bytes}`)
-  }
+  const response=await run('vision')
+  const text=await response.text()
+  assert.equal(response.status,200)
+  assert.ok(!text.includes(bytes))
+  assert.ok(!JSON.stringify(service.journal.records).includes(bytes))
+  const final=JSON.parse(text.trim().split('\n').at(-1)).run
+  assert.equal(final.usage.input,512)
+  assert.equal(final.context.breakdown.media,1024)
+  assert.equal(received.at(-1).messages.at(-1).content[0].image_url.url,`data:${ref.type};base64,${bytes}`)
   const follow=[user,{role:'assistant',content:'ok'},{role:'user',content:'next'}]
   await (await run('plain',follow)).text()
   assert.ok(received.at(-1).messages.every(m=>typeof m.content==='string'))
@@ -156,7 +153,6 @@ test('loopback provider → approved HTTP MCP → native result → answer, prot
   }
   assert.equal(final.run.state,'completed')
   assert.equal(final.run.localData,true)
-  assert.equal(final.run.agentMode,'Agent')
   assert.equal(final.raw,'Seven')
   assert.equal(final.run.usage.input,42)
   assert.deepEqual(calls,['add'])
@@ -172,28 +168,25 @@ test('loopback provider → approved HTTP MCP → native result → answer, prot
     assert.equal(requests.at(-1).messages.some(m => m.role === 'tool'),expected)
   }
   const add=connected.tools.find(t=>t.originalName==='add')
-  await change({action:'tool',id,revision:connected.revision,toolId:add.id,permission:'allow',enabled:true,readOnly:true})
+  await change({action:'tool',id,revision:connected.revision,toolId:add.id,permission:'allow',enabled:true})
   const refreshed = await change({action:'refresh',id})
-  assert.equal(refreshed.tools.find(t=>t.originalName==='add').readOnly,true)
   assert.equal(refreshed.tools.find(t=>t.originalName==='add').permission,'allow')
   const history=[...data.history,{role:'assistant',runId:data.id,content:'Seven',localData:true},
     {role:'user',content:'Review the result.'},{role:'assistant',content:'Fixture detail. '.repeat(250)},{role:'user',content:'Continue.'}]
-  const compact=await api('run',{...data,id:crypto.randomUUID(),history,manual:true,context:{recent:0},agentMode:'Chat'})
+  const compact=await api('run',{...data,id:crypto.randomUUID(),history,manual:true,context:{recent:0}})
   const saved=JSON.parse((await compact.text()).trim().split('\n').at(-1)).run
   assert.equal(saved.context.checkpoint.localData,true,saved.error)
   assert.equal((await api('run',{...data,id:crypto.randomUUID(),history,url:'https://example.org/v1'})).status,400)
   const reopened = new Service(new Files(dir),join(dir,'..'))
   await reopened.builtins.ready
   const reloadUrl=await listen(t,(req,res)=>reopened.handle(req,res))
-  const resumed=await fetch(reloadUrl+'/api/run',{method:'POST',body:JSON.stringify({...data,id:crypto.randomUUID(),history,agentMode:'Plan'}),
+  const resumed=await fetch(reloadUrl+'/api/run',{method:'POST',body:JSON.stringify({...data,id:crypto.randomUUID(),history}),
     headers:{origin:reloadUrl,'sec-fetch-site':'same-origin','x-flo':'1','content-type':'application/json'}})
   const after=JSON.parse((await resumed.text()).trim().split('\n').at(-1)).run
   assert.equal(after.localData,true)
   assert.equal(after.context.checkpoint.id,saved.context.checkpoint.id)
-  assert.match(requests.at(-1).messages[0].content,/Plan mode/)
   const restored = reopened.capabilities.view().servers[0]
   assert.equal(restored.status,'disconnected')
-  assert.equal(restored.tools.find(t=>t.originalName==='add').readOnly,true)
   assert.equal(reopened.journal.find(data.id).run.localData,true)
   assert.equal(restored.tools.find(t=>t.originalName==='add').permission,'allow')
   assert.equal(reopened.journal.find(data.id).run.state,'completed')
@@ -207,6 +200,5 @@ test('loopback provider → approved HTTP MCP → native result → answer, prot
   const chat = await api('run',{...data,id:crypto.randomUUID(),mode:'disabled'})
   await chat.text()
   assert.equal(requests.at(-1).tools,undefined)
-  assert.equal(requests.at(-1).messages[0].content,modeInstructions.Agent+'\n\n'+data.prompt)
-  assert.equal((await api('run',{...data,id:crypto.randomUUID(),agentMode:'unknown'})).status,400)
+  assert.equal(requests.at(-1).messages[0].content,data.prompt)
 })

@@ -1,6 +1,6 @@
 # Search providers
 
-All three modes can use enabled web tools. After workspace or MCP data enters context, each search, fetch and MCP invocation requires fresh approval even if set to Allow. Paired devices cannot authorize external disclosure of private context. A Markdown image shows its URL before a click loads it directly in the browser.
+After workspace or MCP data enters context, each search, fetch and MCP invocation requires fresh approval even if set to Allow. Paired devices cannot authorize external disclosure of private context. A Markdown image shows its URL before a click loads it directly in the browser.
 
 Flo's `web_search` tool accepts `query` and an optional integer `limit` (1–5,
 default 5). Requests with unsupported domain or freshness filters fail before

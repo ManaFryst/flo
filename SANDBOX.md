@@ -5,11 +5,11 @@ x86-64 or ARM64. The server must be able to use the current account's systemd
 user manager and cgroup v2 memory, PID and CPU controllers. Flo fails closed
 when the execution path, resource limits or cleanup cannot be verified.
 
-Plan forces a read-only snapshot even for an explicit `workspace` request.
-Only private, size-capped `/tmp` is available for scratch files. There is no
-writeback. Status, output and cancellation handles belong to one run.
-Chat and paired devices cannot use command tools. Agent retains the selected
-profile and existing approval rules.
+The read-only profile mounts the snapshot read-only and skips writeback.
+Private, size-capped `/tmp` remains available for scratch files. Expanding
+the default profile to workspace access requires fresh approval and cannot
+override a read-only scope. Status, output and cancellation handles belong
+to one run. Paired devices cannot use command tools.
 
 ## Setup
 
@@ -34,6 +34,14 @@ profile and existing approval rules.
   address. The Codex installation and distro utilities must be trusted local
   installations. Keep `~/.local/bin/codex`, `~/.codex` and any relevant system
   executable/library locations out of writable scopes.
+
+At startup Flo uses `/usr/bin/cc` and libfuse3 development files to build
+`server/quota.c` once in a new private directory under Flo's protected data
+directory. This location must allow execution. The helper runs outside the
+workload's filesystem restrictions. Trust the checkout before starting Flo.
+Source edits take effect on restart. The probe and all jobs use the same
+binary. A failed build or probe leaves commands disabled until restart,
+even if a previous build exists. Other tools remain available.
 
 `probeSandbox()` starts the same launcher against a read-only synthetic
 snapshot. It checks startup, cgroup enforcement, basic file access and that
@@ -62,9 +70,8 @@ to 120 seconds. Normal exit, cancellation and timeout require teardown of the
 entire unit, including detached descendants. If Flo cannot confirm cleanup,
 it rejects the result and disables further commands until the server restarts.
 
-Each launch needs `/usr/bin/cc`, libfuse3 development files, `/dev/fuse`,
-util-linux `unshare` and executable private staging. Flo builds `quota.c`
-and mounts it inside the unit's private user and mount namespaces. A
+Each launch needs `/dev/fuse` and util-linux `unshare`. The quota helper
+mounts the snapshot inside the unit's private user and mount namespaces. A
 single direct-I/O handler charges all descendants before backing writes:
 512 MiB cumulative including scratch (also capped at 32 MiB), sparse
 growth, overwrites and 4 KiB per create or rename. Initial snapshot bytes

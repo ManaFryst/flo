@@ -1,4 +1,4 @@
-# Flo v0.4.2 — Snapshot quota and media input
+# Flo v0.4.3
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
@@ -6,19 +6,13 @@ Flo is a single-user, local-first personal agent harness. A loopback Node servic
 
 **Settings → Context** controls token budgets, measurement, tool selection and foreground compaction for the selected model. Click the context count in chat to inspect requests and usage or choose **Compact now**. See [context management](CONTEXT.md) for limits, data retention and compatibility.
 
-**Media input:** refresh models in provider settings, then attach images or a short video in any conversation mode. See [formats, private storage and sharing](MEDIA.md). Offline commands now require unprivileged FUSE and a C compiler for the [512 MiB cumulative write limit](SANDBOX.md).
+**Media input:** refresh models in provider settings, then attach images or a short video in any conversation. See [formats, private storage and sharing](MEDIA.md).
 
-## Conversation modes
+## Upgrading to v0.4.3
 
-Choose a mode beside **Send**. Each conversation remembers its choice. New and older conversations start in **Agent**. Changing modes affects the next run, including edits and regeneration. Inspect shows the mode used for the run and the tools offered.
+Every conversation uses the same agent. Existing threads, tool permissions, provider shares and paired sessions carry over. **Review Capabilities and paired devices before continuing older chats.** All conversations can use enabled tools under the current permissions, approvals and folder scopes. This includes workspace changes from paired devices. Disable tools or restrict scopes on the host to limit access.
 
-| Mode | What Flo can do |
-| --- | --- |
-| Chat | Discuss questions and architecture, read files and use the web. Directs changes to Agent. No commands. |
-| Plan | Investigate with read-only tools and offline commands in a read-only snapshot. Returns a plan as an ordinary reply. |
-| Agent | Work with all eligible tools under existing permissions, approvals and scopes. |
-
-In **Capabilities**, mark an MCP tool **Read-only** only after verifying that it cannot change anything. This lets Chat and Plan use it. The mark is an owner assertion; Flo cannot sandbox an external server's behavior. Changing the definition resets the grant. Ask, Allow and Deny apply in every mode.
+Restart Flo and reload open tabs after upgrading. At startup Flo builds the [command quota helper](SANDBOX.md) in private storage. Offline commands require unprivileged FUSE, a C compiler and libfuse3 development files. A failed build or self-test disables commands until restart.
 
 ## Architecture
 

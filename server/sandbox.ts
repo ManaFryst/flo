@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, join } from 'node:path'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, relative, resolve, join } from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
 import { StringDecoder } from 'node:string_decoder'
@@ -21,6 +21,7 @@ type SandboxOptions = {
 }
 
 type Result = { exitCode: number | null; timedOut: boolean; truncated: boolean }
+export type SandboxRunner = (options: SandboxOptions) => Promise<Result>
 const outputLimit = 256 * 1024
 const startupTimeout = 5_000
 const cleanupTimeout = 7_000
@@ -69,27 +70,59 @@ const maxWrites=512*1024*1024
 export class SandboxQuotaError extends Error {}
 export async function recoverCommands(state:string) {
   for(const name of await readdir(state)) {
-    const match=/^command-(\d+)-([a-f0-9-]{36})$/.exec(name)
+    const match=/^(command|quota)-(\d+)-([a-f0-9-]{36})$/.exec(name)
     if(!match) continue
-    try {process.kill(Number(match[1]),0);continue}
+    try {process.kill(Number(match[2]),0);continue}
     catch(error) {if((error as NodeJS.ErrnoException).code!=='ESRCH') throw error}
-    const unit=`flo-sandbox-${match[2]}.service`
-    await controlUnit(['stop',unit])
-    if(!await verifyTeardown(unit)) throw new SandboxCleanupError()
+    if(match[1]==='command') {
+      const unit=`flo-sandbox-${match[3]}.service`
+      await controlUnit(['stop',unit])
+      if(!await verifyTeardown(unit)) throw new SandboxCleanupError()
+    }
     await rm(join(state,name),{recursive:true,force:true})
   }
 }
 
-export async function sandbox(options: SandboxOptions): Promise<Result> {
+// One private build per service. Neither the probe nor a job can select a
+// helper path, compile source, or fall back to a previous service's binary.
+export async function startSandbox(state: string) {
+  await recoverCommands(state)
+  const dir = join(state, `quota-${process.pid}-${randomUUID()}`)
+  await mkdir(dir, {mode: 0o700})
+  const close = () => rm(dir, {recursive: true, force: true})
+  const helper = join(dir, 'quota')
+  try {
+    await promisify(execFile)('/usr/bin/cc', ['-O2', fileURLToPath(new URL('./quota.c',import.meta.url)), '-lfuse3', '-o', helper],
+      {cwd:dir, env:{PATH:'/usr/bin:/bin',TMPDIR:dir}, timeout:5000})
+    await chmod(helper, 0o500)
+    const built = await lstat(helper, {bigint:true})
+    const run: SandboxRunner = async options => {
+      const current = await lstat(helper, {bigint:true}).catch(() => undefined)
+      if (!current?.isFile() || current.dev !== built.dev || current.ino !== built.ino || current.ctimeNs !== built.ctimeNs)
+        throw new SandboxInitializationError('Quota helper changed or missing. Restart Flo.')
+      return sandbox(options, helper)
+    }
+    const status = await probeSandbox(run, dir)
+    if (status.available) return {status, run, close}
+    await close()
+    return {status}
+  } catch {
+    await close()
+    return {status: {available:false, version, limits,
+      detail:'Cannot build quota helper. Check C compiler and libfuse3 development files, then restart Flo.'}}
+  }
+}
+
+async function sandbox(options: SandboxOptions, helper: string): Promise<Result> {
   const id=options.job??randomUUID()
-  const dir=options.job?resolve(options.root,'..','quota'):await mkdtemp('/tmp/flo-quota-')
+  const dir=options.job?resolve(options.root,'..','quota'):await mkdtemp(join(dirname(helper),'job-'))
   if(options.job) await mkdir(dir,{mode:0o700})
   try {
-    return await launch(options,id,dir)
+    return await launch(options,id,dir,helper)
   } finally {await rm(dir,{recursive:true,force:true})}
 }
 
-async function launch(options: SandboxOptions,id:string,dir:string): Promise<Result> {
+async function launch(options: SandboxOptions,id:string,dir:string,helper:string): Promise<Result> {
   const { command, readOnly, signal, onOutput, timeoutMs } = options
   if (cleanupUnverified) throw new SandboxCleanupError()
   if (signal.aborted) return { exitCode: null, timedOut: false, truncated: false }
@@ -121,16 +154,12 @@ async function launch(options: SandboxOptions,id:string,dir:string): Promise<Res
 
   const quota=options.quotaBytes??maxWrites
   if(!Number.isSafeInteger(quota)||quota<1||quota>maxWrites) throw new SandboxInitializationError('Invalid command write quota.')
-  try {
-    await Promise.all(['mount','tmp'].map(name=>mkdir(join(dir,name),{mode:0o700})))
-    await promisify(execFile)('/usr/bin/cc',['-O2',fileURLToPath(new URL('./quota.c',import.meta.url)),'-lfuse3','-o',join(dir,'quota')],
-      {cwd:dir,env:{PATH:'/usr/bin:/bin',TMPDIR:dir},timeout:5000})
-  } catch {throw new SandboxInitializationError('Cannot build quota helper. Check C compiler and libfuse3 development files.')}
+  await Promise.all(['mount','tmp'].map(name=>mkdir(join(dir,name),{mode:0o700})))
   signal.throwIfAborted()
   const unit = `flo-sandbox-${id}.service`
   const marker = `flo-command-${id}`
   const mount=join(dir,'mount')
-  const argv = ['--map-current-user','--mount','--keep-caps',join(dir,'quota'),root,join(dir,'tmp'),mount,
+  const argv = ['--map-current-user','--mount','--keep-caps',helper,root,join(dir,'tmp'),mount,
     readOnly?'read':'write',String(quota),join(dir,'status'),'/usr/bin/bwrap',
     ...commandArgs(mounts, mount, workspaceCwd, command, readOnly, marker)]
   const input = `${argv.join('\0')}\0${id}\0`
@@ -281,13 +310,13 @@ async function launch(options: SandboxOptions,id:string,dir:string): Promise<Res
   })
 }
 
-export async function probeSandbox(): Promise<{ available: boolean; detail: string; version: string; limits: string }> {
+async function probeSandbox(run: SandboxRunner, dir: string) {
   let root: string | undefined
   try {
-    root = await mkdtemp('/tmp/flo-sandbox-probe-')
+    root = await mkdtemp(join(dir,'probe-'))
     await writeFile(`${root}/probe`, 'flo\n')
     let output = ''
-    const result = await sandbox({
+    const result = await run({
       root, cwd: '.', readOnly: true, timeoutMs: 1000, signal: new AbortController().signal,
       command: `
         [[ $PWD == /workspace && $HOME == /nonexistent && ! -e /proc && ! -e /run && ! -e /home && $(cat probe) == flo ]] || exit 1

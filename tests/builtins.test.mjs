@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Agent } from '../server/agent.ts'
@@ -112,9 +112,9 @@ test('MCP result triggers the same one-shot disclosure gate for every subsequent
   const {builtins,registry,change}=await fixture(t)
   for(const name of ['web_search','web_fetch']) await change({action:'tool',name,permission:'allow'})
   const [item]=registry.attach('sample','Sample',[{name:'lookup',inputSchema:{type:'object'}}],async()=>({content:[{type:'text',text:'fixture'}]}))
-  const mcp=registry.set(item,true,'allow',true)
+  const mcp=registry.set(item,true,'allow')
   const session=builtins.session([],'http://127.0.0.1',10,false)
-  const run={agentMode:'Chat'}
+  const run={}
   const signal=AbortSignal.timeout(5000)
   const prepare=(s,tool,args)=>s.prepare(tool,args,signal,{},()=>{},run)
   const initial=await prepare(session,mcp,{})
@@ -131,13 +131,30 @@ test('MCP result triggers the same one-shot disclosure gate for every subsequent
   }
 })
 
-test('Plan forces a read-only mount, temporary scratch space and run-scoped handles',async t=>{
-  const {root,builtins,registry}=await fixture(t)
+test('a broad folder grant cannot expose the private helper, and paired sessions cannot prepare commands',async t=>{
+  const {builtins,files,registry,change}=await fixture(t)
   if(!builtins.view().sandbox.available) return t.skip('Pinned sandbox unavailable')
+  const build=readdirSync(files.directory).find(name=>name.startsWith('quota-'))
+  const path=join(files.directory,build,'quota')
+  assert.ok(statSync(path).isFile())
+  await change({action:'scopes',scopes:[{path:join(files.directory,'..'),mode:'full',enabled:true}]})
+  const local=builtins.session([],'http://127.0.0.1',10,false)
+  const paired=builtins.session([],'http://127.0.0.1',10,false,true)
+  t.after(()=>Promise.all([local.finish(),paired.finish()]))
+  const prepare=(session,name,args)=>session.prepare(registry.entries.get(name),args,AbortSignal.timeout(5000),{},()=>{},{})
+  await assert.rejects(prepare(local,'file_info',{path}),/denied/)
+  await assert.rejects(prepare(local,'write_file',{path,content:'fixture'}),/denied/)
+  await assert.rejects(prepare(paired,'exec_command',{command:'true'}),/Invalid request/)
+})
+
+test('read-only profile supports temporary scratch space and run-scoped handles',async t=>{
+  const {root,builtins,registry,change}=await fixture(t)
+  if(!builtins.view().sandbox.available) return t.skip('Pinned sandbox unavailable')
+  await change({action:'profile',profile:'read'})
   const session=builtins.session([],'http://127.0.0.1',10,false)
   const other=builtins.session([],'http://127.0.0.1',10,false)
   t.after(()=>Promise.all([session.finish(),other.finish()]))
-  const run={agentMode:'Plan'}
+  const run={}
   async function call(name,args,context=session) {
     const signal=AbortSignal.timeout(12000)
     const tool=registry.entries.get(name)
@@ -146,13 +163,13 @@ test('Plan forces a read-only mount, temporary scratch space and run-scoped hand
   }
   writeFileSync(join(root,'sample'),'original')
   const check='printf scratch > /tmp/note && cat /tmp/note; printf changed > sample || cat sample'
-  const result=await call('exec_command',{command:check,profile:'workspace'})
+  const result=await call('exec_command',{command:check})
   assert.equal(result.profile,'Read only')
   assert.equal(result.stdout,'scratchoriginal')
   assert.match(result.stderr,/read-only file system/i)
   const failed=await call('exec_command',{command:'printf changed > sample'})
   assert.notEqual(failed.exitCode,0)
-  const {id}=await call('exec_command',{command:'printf changed > sample; sleep 5',profile:'workspace',waitMs:10})
+  const {id}=await call('exec_command',{command:'sleep 5',waitMs:10})
   for(const name of ['exec_status','exec_output','exec_cancel']) await assert.rejects(call(name,{id},other),/Unknown execution/)
   assert.equal((await call('exec_cancel',{id})).state,'cancelled')
   assert.equal(readFileSync(join(root,'sample'),'utf8'),'original')

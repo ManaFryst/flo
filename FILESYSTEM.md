@@ -34,8 +34,6 @@ file and 8 MiB total. Operations that exceed safety bounds can fail.
 
 ## Protection and stale plans
 
-Chat and Plan may use only `read_file`, `list_directory`, `glob`, `grep` and `file_info` from this group. Scope checks and approvals still apply. File changes require Agent mode.
-
 The helper runs in isolated Python mode with a minimal environment. It opens
 each path component through its parent descriptor, with no link following,
 then checks the descriptor type and mount ID. Flo treats the system mount
@@ -45,7 +43,8 @@ without an extra mount crossing. System paths outside these bases are blocked.
 Symlinks, multiply linked regular files, sockets, and other special files
 cannot be used for direct operations or followed during discovery.
 
-Protected paths include Flo's state directories and active data overrides,
+Protected paths include Flo's state directories (including the command quota
+helper) and active data overrides,
 the app checkout, Git internals, agent and shell configuration, and common
 private key filenames and formats. A sensitive path such as `.env` or `.ssh`
 can only be the direct target of `file_info`, and that operation requires a

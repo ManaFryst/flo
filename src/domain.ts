@@ -67,7 +67,7 @@ export type Message = { id: string; content: string; media?:MediaRef[] } & (
     run?: Run
   }
 )
-export type Thread = { id: string; messages: Message[]; compact?:Run; agentMode?:import('./modes').AgentMode }
+export type Thread = { id: string; messages: Message[]; compact?:Run }
 export type Archive = { current: string; threads: Thread[] }
 export const emptyThread = (): Thread => ({ id: crypto.randomUUID(), messages: [] })
 export function selectedProvider(s: Settings) {

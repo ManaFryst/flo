@@ -7,8 +7,7 @@ import {bounded,redact,scrub} from './redact.ts'
 import {check,PublicError,type Files} from './persistence.ts'
 import type {Options} from './agent.ts'
 import {Selection} from './selection.ts'
-import {canonical} from './registry.ts'
-import {modeInstructions,permittedIn} from './modes.ts'
+import {availableToPeer,canonical} from './registry.ts'
 
 export type Config={
   resolveMedia?:(hash:string)=>Promise<string>
@@ -58,8 +57,8 @@ export class Context {
   constructor(o:Options) {
     this.options=o
     const c=this.config=o.context
-    this.selection=new Selection(o.useTools?c?.settings.mode??'all':'none',()=>o.registry.available()
-      .filter(t=>permittedIn(o.agentMode??'Agent',t,!!o.authorize)))
+    this.selection=new Selection(o.useTools?c?.settings.mode??'all':'none',()=>
+      o.authorize ? o.registry.available().filter(availableToPeer) : o.registry.available())
     this.record=c?.files.read<Stored[]>('contexts',[]).find(r=>r.thread===c.thread)??{thread:c?.thread??'',totals:{requests:0},checkpoints:[]}
     this.initial=this.record.totals
     if(c) {
@@ -221,8 +220,7 @@ export class Context {
     const offered=new Map(chosen.tools.map(t=>[t.name,t]))
     const tools:Definition[]=chosen.tools.map(t=>JSON.parse(canonical(o.registry.definition(t))))
     const guidance=tools.length?o.guidance?.(chosen.tools)??'':''
-    const mode=modeInstructions[o.agentMode??'Agent']
-    const runtime=[mode,tools.length?core:'',guidance].filter(Boolean).join(' ')
+    const runtime=tools.length ? [core,guidance].filter(Boolean).join(' ') : ''
     const system=[runtime,o.prompt].filter(Boolean).join('\n\n')
     const head:InputMessage[]=system?[{role:'system',content:system}]:[]
     const settings=c?.settings??{}
@@ -261,7 +259,7 @@ export class Context {
     }
     for(let retry=0;;retry++) {
       const lastUser=messages.map(m=>m.role).lastIndexOf('user')
-      view.breakdown={core:estimate(mode)+(tools.length?estimate(core):0),prompt:estimate(o.prompt),guidance:estimate(guidance),
+      view.breakdown={core:tools.length?estimate(core):0,prompt:estimate(o.prompt),guidance:estimate(guidance),
         tools:tools.length?size(tools):0,checkpoint:this.saved?estimate(this.saved.text):0,
         history:size(messages.filter((m,i)=>i!==lastUser && m.role!=='tool' && m.role!=='system' && !(this.saved && i===head.length))),
         observations:size(messages.filter(m=>m.role==='tool')),input:lastUser<0?0:estimate(messages[lastUser].content),

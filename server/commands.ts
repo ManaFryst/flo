@@ -2,7 +2,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import type { Execution, Trace } from '../src/agentTypes.ts'
 import { snapshot, type Policy } from './filesystem.ts'
-import { sandbox, SandboxCleanupError, SandboxInitializationError, SandboxQuotaError } from './sandbox.ts'
+import { type SandboxRunner, SandboxCleanupError, SandboxInitializationError, SandboxQuotaError } from './sandbox.ts'
 import { check, PublicError } from './persistence.ts'
 import { streamingText, scrub } from './redact.ts'
 import type { Prepared, ToolSpec } from './registry.ts'
@@ -11,7 +11,7 @@ const idField = { type: 'string', maxLength: 64 }
 export const commandTools: ToolSpec[] = [
   {
     name: 'exec_command',
-    description: 'Run shell syntax offline in a snapshot of cwd. Wait by default; waitMs returns a run-local handle. Only writable Agent snapshots sync changes on normal exit.',
+    description: 'Run shell syntax offline in a snapshot of cwd. Wait by default; waitMs returns a run-local handle. Only writable snapshots sync changes on normal exit.',
     inputSchema: {
       type: 'object', required: ['command'], additionalProperties: false, properties: {
         command: { type: 'string', minLength: 1, maxLength: 8192 },
@@ -42,7 +42,11 @@ export class Commands {
   private jobs = new Map<string,Task>()
   private closed = false
   private secrets: string[]
-  constructor(secrets: string[]) { this.secrets = secrets }
+  private sandbox: SandboxRunner
+  constructor(secrets: string[], sandbox: SandboxRunner) {
+    this.secrets = secrets
+    this.sandbox = sandbox
+  }
   async close() {
     this.closed = true
     for (const job of this.jobs.values()) job.stop.abort()
@@ -50,7 +54,7 @@ export class Commands {
     this.jobs.clear()
   }
   prepare(policy: Policy, profile: 'read'|'workspace', name: string, args: Record<string,unknown>,
-    trace: Trace, update: () => void, runSignal: AbortSignal, limit: number, forceReadOnly=false): Prepared {
+    trace: Trace, update: () => void, runSignal: AbortSignal, limit: number): Prepared {
     if (name !== 'exec_command') {
       const job = this.jobs.get(String(args.id))
       check(job, 'Unknown execution in this run.')
@@ -70,7 +74,7 @@ export class Commands {
     check(!scopes.some(s => s.mode === 'deny'),
       'This scope cannot be mounted. Use an individually approved filesystem operation.')
     const ask = scopes.some(s=>s.mode==='ask')
-    const readOnly = forceReadOnly || args.profile === 'read' || scopes.some(s => s.mode === 'read') || (profile === 'read' && args.profile !== 'workspace')
+    const readOnly = args.profile === 'read' || scopes.some(s => s.mode === 'read') || (profile === 'read' && args.profile !== 'workspace')
     const expansion = ask || external || (profile === 'read' && !readOnly)
     const seconds = Math.min(120, limit, Number(args.timeout ?? limit))
     const label = readOnly ? 'Read only' : 'Workspace access'
@@ -126,7 +130,7 @@ export class Commands {
       const chunks = {stdout:'',stderr:''}
       let last = 0
       try {
-        const result = await sandbox({job,root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
+        const result = await this.sandbox({job,root:stage,cwd:'.',command,readOnly,signal,timeoutMs:seconds*1000,
           onOutput: (stream, text) => {
             const remaining = 24000 - chunks[stream].length
             if (text.length > remaining) info.truncated = true

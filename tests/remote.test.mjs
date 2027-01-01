@@ -196,19 +196,20 @@ test('no administrative forwarding, credential exposure, arbitrary provider sele
   assert.equal((await send('/api/providers',null,{cookie})).status,401)
   await admin({action:'disable'})
 })
-test('only host administration controls remote modes; omitted mode is Agent and never downgraded',async t=>{
-  const {send,pair,admin,service}=await gateway(t)
-  const cookie=await pair()
-  assert.deepEqual(service.remote.access.allowedModes,['Chat','Plan','Agent'])
-  await admin({action:'modes',allowedModes:['Chat']})
-  assert.equal((await send('/api/remote',{action:'modes',allowedModes:['Agent']},{cookie})).status,403)
-  for(const agentMode of [undefined,'Plan','Agent','other',null,[]]) {
-    const reply=await send('/api/run',{agentMode,allowedModes:['Agent']},{cookie})
-    assert.equal(reply.status,403)
-    assert.match(reply.text,/mode is unavailable/)
+test('older remote settings preserve paired sessions, provider shares and host policy',t=>{
+  const {a,net,files}=fixture(t)
+  a.save({enabled:true,tailnet:net.tailnet})
+  a.device(net,peer.id,true)
+  const token=a.pair(net,peer.id,a.issue(net,peer.id))
+  a.share({id:'p',name:'Fixture',url:'http://127.0.0.1:8080/v1',model:'m',models:[],enabled:true},'')
+  const saved=files.read('remote')
+  for(const extra of [{},{allowedModes:['Chat']}]) {
+    files.save('remote',{...saved,...extra})
+    const restored=new Access(files)
+    assert.deepEqual(restored.state,saved)
+    assert.ok(restored.valid(net,peer.id,token))
+    assert.equal(restored.request({providerId:'p',model:{id:'m'},thread:'t',history:[],prompt:'',generation:{stream:true}}).model.id,'m')
   }
-  assert.deepEqual(service.remote.access.allowedModes,['Chat'])
-  await admin({action:'disable'})
 })
 test('restart restores paired sessions; sign-out and disable invalidate them across restarts',async t=>{
   const {send,pair,admin,service}=await gateway(t)
@@ -243,7 +244,7 @@ test('failed identity checks and lost connections prevent inference without repl
   assert.equal(events.at(-1).run.iterations,0)
   assert.equal(events.at(-1).run.state,'failed')
 })
-for(const reason of ['device','mode']) test(`${reason} revocation ends a live host stream; remote tools exclude execution, MCP and extra scopes`,async t=>{
+test('device revocation ends a live host stream; remote tools exclude execution and MCP',async t=>{
   const {send,pair,admin,service}=await gateway(t)
   const cookie=await pair()
   const provider=createServer(async(req,res)=>{
@@ -265,9 +266,8 @@ for(const reason of ['device','mode']) test(`${reason} revocation ends a live ho
   const response=send('/api/run',{id:crypto.randomUUID(),providerId:'p',model:{id:'m'},thread:'t',mode:'auto',generation:{stream:true},prompt:'',history:[{role:'user',content:'Test'}]},{cookie})
   await started
   const active=service.current
-  await admin({action:'modes',allowedModes:['Agent','Plan']})
   assert.equal(active.signal.aborted,false)
-  await admin(reason==='device'?{action:'device',id:peer.id,approved:false}:{action:'modes',allowedModes:['Plan']})
+  await admin({action:'device',id:peer.id,approved:false})
   assert.equal((await response).status,'revoked')
   assert.equal(active.signal.aborted,true)
   await service.active

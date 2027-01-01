@@ -34,7 +34,7 @@ The fallback weights prose, digits, punctuation and Unicode separately. A recent
 
 ## Tool selection and compaction
 
-Chat, Plan and Agent constrain the eligible set **before** All tools, Dynamic or discovery. Current mode instructions are included even when tools are off. Old observations and checkpoints cannot authorize a tool in the current mode. The inspector reports the run mode separately from tool selection. MCP results carry the same private-context flag as workspace data across runs, compaction and reload.
+Permissions and paired-device restrictions limit the tools available to selection and discovery. Old observations and checkpoints cannot authorize a tool. MCP results carry the same private-context flag as workspace data across runs, compaction and reload.
 
 - **All tools** is the compatibility default. **No tools** omits all schemas and restored tool exchanges. Native tool support and live registry restrictions always take precedence.
 - **Dynamic** uses recent user requests, capability groups, names, descriptions and prior calls. Active selections persist within a run while eligible. Simple conversational prompts may omit tools. `discover_tools` can list eight filtered matches at a time and activate up to six names per call, twelve per run. It cannot grant permission. Every real call goes through the registry, policy and approval path. Dynamic selection is experimental; use All tools if a relevant feature is missed.

@@ -2,7 +2,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import {join} from 'node:path'
 import { Agent } from './agent.ts'
-import {modeFor} from './modes.ts'
 import { Builtins } from './builtins.ts'
 import { Capabilities } from './capabilities.ts'
 import { Files, Journal, check, PublicError } from './persistence.ts'
@@ -16,7 +15,6 @@ import type { Decision } from '../src/agentTypes.ts'
 import type { Remote } from './remote.ts'
 
 type RequestData = {
-  agentMode?:unknown
   context?:ContextSettings; manual?:boolean; summaryModel?:Model
   providerId: string; thread: string
   id: string; url: string; key: string; provider: string; model: Model; mode: string
@@ -68,6 +66,7 @@ export class Service {
     this.current?.cancel()
     await this.remote?.close()
     await this.active
+    await this.builtins.close()
     await this.capabilities.close()
   }
   async serveMedia(req:IncomingMessage,res:ServerResponse,token?:string,verify?:()=>Promise<void>) {
@@ -171,7 +170,6 @@ export class Service {
   private async start(data: RequestData, res: ServerResponse, peer?:{token:string;verify:()=>Promise<void>}) {
     check(!this.current && !this.changing, 'Another run or configuration change is active. Wait for completion.')
     const { id, provider, prompt, generation, mode } = data
-    const agentMode=modeFor(data.agentMode)
     check(typeof id === 'string' && /^[\da-f-]{36}$/.test(id) && !this.journal.find(id), 'Invalid or previously used run ID.')
     check(typeof provider === 'string' && typeof prompt === 'string' && typeof data.model?.id === 'string' &&
       typeof generation?.stream === 'boolean' && ['auto','disabled','enabled'].includes(mode))
@@ -215,7 +213,7 @@ export class Service {
     const secrets = [dest.key, ...this.capabilities.secrets(), ...this.builtins.secrets()].filter(Boolean)
     this.owner=peer?.token
     const agent = this.current = new Agent({
-      id, provider, model: model.id, history, prompt, useTools: allowed,agentMode,
+      id, provider, model: model.id, history, prompt, useTools: allowed,
       registry: this.capabilities.registry, limits: this.capabilities.state.limits,
       secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer),
       authorize:peer?.verify,

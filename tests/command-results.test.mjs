@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { Commands } from '../server/commands.ts'
-import { probeSandbox, sandbox, SandboxInitializationError } from '../server/sandbox.ts'
+import { startSandbox, SandboxInitializationError } from '../server/sandbox.ts'
 
-const probe = await probeSandbox()
+const privateState = await mkdtemp(join(tmpdir(), 'flo-command-state-'))
+after(() => rm(privateState, { recursive: true, force: true }))
+const {status:probe, run:sandbox} = await startSandbox(privateState)
 const live = { skip: probe.available ? false : probe.detail }
 
 async function fixture(t) {
@@ -15,7 +17,7 @@ async function fixture(t) {
   const state = join(home, 'state')
   await mkdir(root, { recursive: true, mode: 0o700 })
   await mkdir(state, { mode: 0o700 })
-  const commands = new Commands([])
+  const commands = new Commands([], sandbox)
   const signal = new AbortController().signal
   t.after(async () => {
     await commands.close()
@@ -109,7 +111,7 @@ test('snapshot writeback failure retains the workload exit code and both streams
   assert.equal(await readFile(join(root, 'note'), 'utf8'), 'original')
 })
 
-test('sandbox initialization errors are distinct from process exit codes', async t => {
+test('sandbox initialization errors are distinct from process exit codes', live, async t => {
   const { root, signal } = await fixture(t)
   await assert.rejects(sandbox({
     root, signal, cwd: '../outside', command: 'true', readOnly: true, timeoutMs: 500,

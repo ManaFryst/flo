@@ -28,7 +28,7 @@ def check(browser, width):
                            dict(kind="summary" if compact else "chat", status="complete", model="One",
                                 count=count, usage=usage)])
         run = dict(id=data["id"], model="One", provider="Fixture", iterations=1, steps=[],
-                   agentMode=data["agentMode"], localData=True,
+                   localData=True,
                    state="failed" if compact else "completed", context=context, executed=0)
         if compact:
             run["error"] = "No older complete turns to compact."
@@ -54,51 +54,55 @@ def check(browser, width):
     page.get_by_label("Context window").fill("8192")
     page.reload()
     page.locator(".chat").click()
-    mode = page.get_by_label("Conversation mode")
-    expect(mode).to_have_value("Agent")
-    mode.select_option("Chat")
     field = page.get_by_label("Message", exact=True)
     field.fill("Explain this.")
     page.get_by_role("button", name="Send ↑").click()
     expect(page.get_by_role("button", name="Stop")).to_be_visible()
-    mode.select_option("Plan")
     held.pop()()
     expect(page.locator(".katex")).to_be_visible()
     expect(page.get_by_text("Load image · " + image)).to_be_visible()
     assert not images
-    assert calls[0]["agentMode"] == "Chat"
-    expect(mode).to_have_value("Plan")
     if folder := os.getenv("FLO_TEST_SCREENSHOTS"):
-        page.screenshot(path=f"{folder}/modes-{width}.png")
+        page.screenshot(path=f"{folder}/context-{width}.png")
     inspect = page.get_by_role("button", name="Inspect", exact=True)
     expect(inspect).to_contain_text("~500 / 8.2k")
     field.fill("Keep my draft")
     inspect.click()
-    expect(page.get_by_text("Conversation mode · Chat")).to_be_visible()
     expect(page.get_by_text("Cached input", exact=True)).to_be_visible()
     page.get_by_text("Compact now", exact=True).click()
     expect(page.get_by_text("No older complete turns", exact=False)).to_be_visible()
     expect(field).to_have_value("Keep my draft")
     assert calls[0]["context"] == {"mode": "dynamic", "window": 8192}
     assert calls[1]["manual"] and len(calls[1]["history"]) == 2
-    assert calls[1]["agentMode"] == "Plan" and calls[1]["history"][-1]["localData"]
+    assert calls[1]["history"][-1]["localData"]
+    # Exercise both older archive shapes, including a saved run and a private reply.
+    page.wait_for_function("""() => JSON.parse(localStorage.getItem('personal-chat.v1.history'))?.threads[0].compact""")
+    page.evaluate("""legacy => {
+        const key = 'personal-chat.v1.history'
+        const archive = JSON.parse(localStorage.getItem(key))
+        const thread = archive.threads[0]
+        if (legacy) {
+            thread.agentMode = 'Plan'
+            thread.messages[1].run.agentMode = 'Chat'
+        }
+        localStorage.setItem(key, JSON.stringify(archive))
+    }""", width < 500)
     page.reload()
     page.locator(".chat").click()
-    expect(mode).to_have_value("Plan")
+    expect(page.locator(".katex")).to_be_visible()
     page.get_by_text("Regenerate", exact=True).click()
     expect(page.locator(".katex")).to_be_visible()
-    assert calls[-1]["agentMode"] == "Plan"
-    mode.select_option("Chat")
+    assert calls[-1]["history"][0]["content"] == "Explain this."
     page.get_by_text("Edit", exact=True).click()
     field.fill("Updated request")
     page.get_by_role("button", name="Send ↑").click()
     expect(page.locator(".katex")).to_be_visible()
-    assert calls[-1]["agentMode"] == "Chat"
+    assert calls[-1]["history"][0]["content"] == "Updated request"
+    assert all("agentMode" not in call for call in calls)
     page.locator(".chat-model").click()
     page.locator(".ids").get_by_text("Two", exact=True).click()
     expect(inspect).to_have_text("Inspect")
     page.get_by_text("New chat", exact=True).click()
-    expect(mode).to_have_value("Agent")
     page.close()
 
 

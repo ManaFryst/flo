@@ -3,7 +3,6 @@ import { greeting, hello, installation, type Turn } from './chat'
 import { barProgress, clamp, mask, sample } from './motion'
 import { Entries } from './Entries'
 import { Attachments } from './Attachments'
-import {agentModes,isAgentMode} from './modes'
 import type { Live } from './ChatControls'
 
 function Content({ text }: { text: string }) {
@@ -209,13 +208,6 @@ export function Conversation({ p, age, turns, draft, change, send, input, reduce
             submit()
           }
         }}/>
-      {chat && <select className="agent-mode" aria-label="Conversation mode" title={busy?'Mode for the next run':'Conversation mode'}
-        value={chat.agentMode} onChange={event=>{
-          const mode=event.currentTarget.value
-          if(isAgentMode(mode)) chat.setAgentMode(mode)
-        }}>
-        {agentModes.map(mode=><option key={mode}>{mode}</option>)}
-      </select>}
       {chat?.busy ? <button type="button" onClick={chat.stop}>Stop</button> :
       <button disabled={!canSend} onMouseDown={event => event.preventDefault()}>
         <span style={mask(p,[6,6,6,5,4,4,3,2,1,0])}>Send ↑</span>

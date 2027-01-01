@@ -1,14 +1,48 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { test } from 'node:test'
-import { probeSandbox, sandbox, SandboxQuotaError, recoverCommands } from '../server/sandbox.ts'
+import { after, test } from 'node:test'
+import { startSandbox, SandboxQuotaError, recoverCommands } from '../server/sandbox.ts'
 
-const probe = await probeSandbox()
+const privateState = await mkdtemp(join(tmpdir(), 'flo-sandbox-state-'))
+after(() => rm(privateState, { recursive: true, force: true }))
+const {status:probe, run:sandbox} = await startSandbox(privateState)
 const live = { skip: probe.available ? false : probe.detail }
+
+test('startup pins a private quota binary; a broken rebuild cannot reuse it', live, async t => {
+  const {outer,root} = await fixture(t)
+  const state = join(outer, 'state')
+  await mkdir(state, {mode:0o700})
+  // Isolate the source edit from other services and parallel tests.
+  for (const file of ['sandbox.ts','sandbox-linux.ts','quota.c'])
+    await copyFile(new URL('../server/'+file, import.meta.url), join(outer,file))
+  const {startSandbox} = await import(join(outer,'sandbox.ts'))
+  const first = await startSandbox(state)
+  assert.ok(first.status.available, first.status.detail)
+  const [build] = await readdir(state)
+  const binary = join(state,build,'quota')
+  assert.equal((await stat(join(state,build))).mode & 0o777, 0o700)
+  assert.equal((await stat(binary)).mode & 0o777, 0o500)
+  await writeFile(join(outer,'quota.c'), '#error broken fixture\n')
+  const next = await startSandbox(state)
+  assert.equal(next.status.available, false)
+  assert.match(next.status.detail, /build quota helper/)
+  assert.equal(next.run, undefined)
+  assert.deepEqual(await readdir(state), [build])
+  const run = command => first.run({root, command, cwd:'.', readOnly:false, quotaBytes:65536,
+    timeoutMs:3000, signal:AbortSignal.timeout(5000), onOutput:()=>{}})
+  assert.equal((await run('printf ok > result')).exitCode, 0)
+  assert.equal(await readFile(join(root,'result'),'utf8'), 'ok')
+  await assert.rejects(run('head -c 70000 /dev/zero > big; true'), /quota exceeded/)
+  await rm(binary)
+  await copyFile('/usr/bin/true', binary)
+  await assert.rejects(run('true'), /helper changed/)
+  await first.close()
+  assert.deepEqual(await readdir(state), [])
+})
 
 test('aggregate quota includes child processes, scratch, overwrites, deleted files and sparse growth',live,async t=>{
   const {root}=await fixture(t)
@@ -27,9 +61,12 @@ test('aggregate quota includes child processes, scratch, overwrites, deleted fil
 test('restart reclaims abandoned command staging after transient unit teardown',live,async t=>{
   const {outer,root}=await fixture(t)
   const stale=join(outer,'command-9999999-'+crypto.randomUUID())
+  const oldBuild=join(outer,'quota-9999999-'+crypto.randomUUID())
+  await mkdir(oldBuild)
   await mkdir(stale)
   await writeFile(join(stale,'partial'),'fixture')
   await recoverCommands(outer)
+  await assert.rejects(access(oldBuild), {code:'ENOENT'})
   await assert.rejects(access(stale))
   await access(root)
 })
@@ -61,7 +98,7 @@ async function execute(root, command, options = {}) {
   return { ...result, ...output }
 }
 
-test('sandbox rejects escaping cwd and a pre-cancelled command does not execute', async t => {
+test('sandbox rejects escaping cwd and a pre-cancelled command does not execute', live, async t => {
   const { root } = await fixture(t)
   await assert.rejects(execute(root, 'touch unsafe', { cwd: '../outside' }), /relative/)
   assert.equal((await execute(root, 'touch unsafe', { signal: AbortSignal.abort() })).exitCode, null)

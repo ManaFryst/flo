@@ -4,10 +4,10 @@ import { join, sep } from 'node:path'
 import type { BuiltinsView, Permission, Run, Source } from '../src/agentTypes.ts'
 import type { Options } from './agent.ts'
 import { check, Files, PublicError } from './persistence.ts'
-import { Registry, type Registered, type Prepared } from './registry.ts'
+import { availableToPeer, Registry, type Registered, type Prepared } from './registry.ts'
 import { filesystemTools, planFile, validateScope, type Policy } from './filesystem.ts'
 import { Commands, commandTools } from './commands.ts'
-import { probeSandbox,recoverCommands } from './sandbox.ts'
+import { startSandbox } from './sandbox.ts'
 import { publicQuery, search, searchTool, testSearch, type SearchConfig } from './search.ts'
 import { fetchTool, publicUrl, webFetch } from './webfetch.ts'
 import { scrub, redact } from './redact.ts'
@@ -82,6 +82,7 @@ export class Builtins {
   private config: Config
   private policy: Policy
   private sandbox: BuiltinsView['sandbox'] = {available:false,version:'Unavailable',detail:'Sandbox check failed.',limits:'Execution disabled'}
+  private runtime?: Awaited<ReturnType<typeof startSandbox>>
   private workspace = false
   ready: Promise<void>
   constructor(files: Files, registry: Registry, home = userInfo().homedir) {
@@ -97,10 +98,17 @@ export class Builtins {
     if (this.workspace) {
       try { await validateScope(this.policy,this.policy.root) } catch { this.workspace=false }
       if (this.workspace) {
-        try { await recoverCommands(this.policy.state);this.sandbox = await probeSandbox() } catch { /* fail closed */ }
+        try {
+          this.runtime = await startSandbox(this.policy.state)
+          this.sandbox = this.runtime.status
+        } catch { /* fail closed */ }
       }
     }
     this.refresh()
+  }
+  async close() {
+    await this.ready
+    await this.runtime?.close?.()
   }
   secrets() { return this.config.search.key ? [this.config.search.key] : [] }
   private refresh() {
@@ -194,14 +202,14 @@ export class Builtins {
     this.refresh()
   }
   session(secrets:string[], provider:string, limit:number, priorLocal:boolean, paired=false) {
-    const commands = new Commands(secrets)
+    const commands = this.runtime?.run && !paired ? new Commands(secrets, this.runtime.run) : undefined
     const config = this.config
     let local = priorLocal
     const remote = !['127.0.0.1','[::1]'].includes(new URL(provider).hostname)
     const prepare: NonNullable<Options['prepare']> = async (tool,args,signal,trace,update,run) => {
       check(this.config === config,'Policy changed.')
       const name = tool.originalName
-      if(paired) check(tool.source==='builtin' && ['native:filesystem','native:search','native:fetch'].includes(tool.serverId))
+      if(paired) check(availableToPeer(tool))
       const external = tool.source==='mcp' || name==='web_search' || name==='web_fetch'
       if (external) {
         check(!paired || !local,'External disclosure of workspace context requires a local session.')
@@ -234,7 +242,8 @@ export class Builtins {
       checkDisclosure(args,secrets)
       let prepared: Prepared
       if (tool.serverId==='native:execution') {
-        prepared=commands.prepare(this.policy,config.profile,name,args,trace,update,signal,limit,run.agentMode==='Plan')
+        check(commands, 'Command execution is unavailable.')
+        prepared=commands.prepare(this.policy,config.profile,name,args,trace,update,signal,limit)
       } else {
         check(!paired || !remote,'Paired workspace access requires loopback inference.')
         const plan=await planFile(paired?{...this.policy,workspaceOnly:true}:this.policy,name,args,signal)
@@ -261,6 +270,6 @@ export class Builtins {
         if (tool.name==='web_fetch') publicUrl(String(args.url))
       }
     }
-    return {prepare,guidance,validateOutbound,finish:()=>commands.close()}
+    return {prepare,guidance,validateOutbound,finish:async()=>commands?.close()}
   }
 }

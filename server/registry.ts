@@ -17,7 +17,10 @@ export type Registered = ToolView & {
   name: string; source: 'mcp' | 'builtin'; serverId: string; server: string
   valid: (args: unknown) => boolean; invoke: Invoke; version: string
 }
-export type Grant = Pick<ToolView, 'permission' | 'enabled' | 'readOnly'> & { version: string }
+export type Grant = Pick<ToolView, 'permission' | 'enabled'> & { version: string }
+export function availableToPeer(tool: Registered) {
+  return tool.source === 'builtin' && ['native:filesystem','native:search','native:fetch'].includes(tool.serverId)
+}
 export function canonical(value: unknown): string {
   return JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
@@ -59,7 +62,9 @@ export class Registry {
       check(!this.entries.has(name) && !tools.some(t => t.name === name), 'Tool name collision.')
       const version = hash(spec)
       const prior = this.grants[id]
-      const grant: Grant = prior?.version === version ? prior : { version, permission: 'ask', enabled: true }
+      const grant: Grant = prior?.version === version
+        ? { version, permission: prior.permission, enabled: prior.enabled }
+        : { version, permission: 'ask', enabled: true }
       this.grants[id] = grant
       const tool: Registered = {
         id, serverId, server, source, name, originalName: spec.name, description: spec.description ?? '',
@@ -76,11 +81,10 @@ export class Registry {
     this.persist()
     return tools
   }
-  set(tool: Registered, enabled: boolean, permission: ToolView['permission'], readOnly=tool.readOnly) {
+  set(tool: Registered, enabled: boolean, permission: ToolView['permission']) {
     check(this.entries.get(tool.name) === tool && !tool.error, 'Tool changed or unavailable. Refresh first.')
     check(typeof enabled === 'boolean' && ['allow','deny','ask'].includes(permission))
-    check(readOnly===undefined || (tool.source==='mcp' && typeof readOnly==='boolean'))
-    const grant={version:tool.version,permission,enabled,...(readOnly===undefined?{}:{readOnly})}
+    const grant={version:tool.version,permission,enabled}
     const newer = { ...tool, ...grant }
     this.grants[tool.id] = grant
     this.persist()

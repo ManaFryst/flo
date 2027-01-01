@@ -7,7 +7,6 @@ import { check, PublicError, type Files } from './persistence.ts'
 import { Access, cookie, sessionToken } from './remoteAccess.ts'
 import { identify, inspect, released, serve } from './tailnet.ts'
 import { body, type Service } from './service.ts'
-import {agentModes,isAgentMode} from '../src/modes.ts'
 
 // Linux reports the UID on the *connecting* socket, i.e. the reverse
 // four-tuple. This trusts root-owned local clients, not a particular PID.
@@ -49,7 +48,7 @@ export function ingress(req:IncomingMessage,origin:string) {
 
 const mime:Record<string,string>={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml'}
 const backend={inspect,identify,serve,released,trustedProxy,asset:(path:string)=>readFile('dist'+path)}
-type Watch={id:string;token:string;mode:typeof agentModes[number];stop:()=>void}
+type Watch={id:string;token:string;stop:()=>void}
 
 export class Remote {
   private service:Service
@@ -177,11 +176,7 @@ export class Remote {
       if(data) {
         check(data.revision===a.state.revision,'Settings changed. Refresh devices.')
         const {action,id,port}=data
-        if(action==='modes') {
-          check(Array.isArray(data.allowedModes) && data.allowedModes.every(isAgentMode))
-          a.save({allowedModes:agentModes.filter(mode=>data.allowedModes.includes(mode))})
-          for(const watch of this.streams) if(!a.allowedModes.includes(watch.mode)) watch.stop()
-        } else if(action==='disable') {
+        if(action==='disable') {
           this.cancel()
           try {a.disable()} finally {await this.stop()}
           this.issue=''
@@ -220,7 +215,7 @@ export class Remote {
       const same=tailnet===net.tailnet
       const live=enabled && net.ready && same && this.origin===`https://${net.host}:${port}`
       if(!live) this.cancel()
-      return {revision,port,enabled,allowedModes:a.allowedModes,version:net.version,connected:net.connected,code,
+      return {revision,port,enabled,version:net.version,connected:net.connected,code,
         status:this.issue || (tailnet && !same && net.connected?'Tailnet changed. Disable and re-enable to start fresh.':net.status),
         url:live?this.origin+'/':undefined,
         shared:a.providers().map(({id,name})=>({id,name})),
@@ -296,13 +291,10 @@ export class Remote {
       this.service.remoteDecision(token,route,data)
       return res.end('{}')
     }
-    const mode=data.agentMode===undefined?'Agent':data.agentMode
-    if(!isAgentMode(mode) || !a.allowedModes.includes(mode))
-      return res.writeHead(403).end(JSON.stringify({error:'This conversation mode is unavailable on remote devices. Choose a mode allowed by the host.'}))
     const request=a.request(data)
     req.socket.setTimeout(650000)
     const stop=()=>{this.service.cancelRemote(token);res.destroy()}
-    const watch={id,token,mode,stop}
+    const watch={id,token,stop}
     this.streams.add(watch)
     let checking=false
     const timer=setInterval(()=>{

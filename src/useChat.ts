@@ -4,7 +4,6 @@ import { api, endpoint } from './api'
 import type { Decision } from './agentTypes'
 import { splitThinking } from './reasoning'
 import { credentials, useStored } from './storage'
-import {isAgentMode,type AgentMode} from './modes'
 
 function initial(): Archive {
   const thread = emptyThread()
@@ -20,7 +19,7 @@ function recover(data: Archive) {
       }
     }
   }
-  return data
+  return { ...data, threads: data.threads.map(({id, messages, compact}) => ({id, messages, compact})) }
 }
 function interrupt(run: import('./agentTypes').Run) {
   run.state = 'interrupted'
@@ -66,10 +65,6 @@ async function uploadMedia(file: File, signal: AbortSignal): Promise<MediaRef> {
 export function useChat(settings: Settings) {
   const [archive, save, failed] = useStored('history', initial, recover)
   const current = archive.threads.find(t => t.id === archive.current)!
-  const agentMode=current.agentMode===undefined?'Agent':current.agentMode
-  function setAgentMode(mode:AgentMode) {
-    if(isAgentMode(mode)) save(prev=>({...prev,threads:prev.threads.map(t=>t.id===current.id?{...t,agentMode:mode}:t)}))
-  }
   const [draft, change] = useState('')
   const [media, setMedia] = useState<MediaRef[]>([])
   const [mediaError, setMediaError] = useState('')
@@ -206,7 +201,7 @@ export function useChat(settings: Settings) {
     try {
       const context=provider.contexts?.[provider.model]
       const stream = await endpoint('run', {
-        agentMode,context,manual,summaryModel:provider.models.find(m=>m.id===context?.summaryModel),
+        context,manual,summaryModel:provider.models.find(m=>m.id===context?.summaryModel),
         id: response.id, provider: provider.name, providerId: provider.id, thread: current.id,
         mode: provider.toolModes?.[provider.model] ?? 'auto',
         url: provider.url, key: credentials.read(provider.id, provider.url),
@@ -254,7 +249,7 @@ export function useChat(settings: Settings) {
       setBusy(false)
     }
   }
-  return { archive, current, agentMode,setAgentMode,switchThread, draft, change, editing, startEdit, busy, failed,
+  return { archive, current, switchThread, draft, change, editing, startEdit, busy, failed,
     media, mediaAccept, draftMediaError, historyMediaNotice, mediaError, attachReason, attach, uploading,
     explainAttachment: () => setMediaError(attachReason),
     removeMedia: (index: number) => {

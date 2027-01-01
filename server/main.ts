@@ -31,9 +31,10 @@ const server = createServer(async (req, res) => {
 const vite = process.argv.includes('--dev') ? await (await import('vite')).createServer({
   server: { middlewareMode: true, hmr: { server }, cors: false },
 }) : undefined
+await service.builtins.ready
 server.listen(port, '127.0.0.1', () => {
   console.log(`Flo http://127.0.0.1:${port}/`)
-  void service.builtins.ready.then(()=>service.remote?.restore())
+  void service.remote?.restore()
 })
 async function shutdown() {
   server.close()

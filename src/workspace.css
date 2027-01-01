@@ -99,8 +99,6 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 .picker input { color: white }
 .ids { padding-left: 1em; max-height: 18cqh; overflow: auto }
 .editing { padding: 0 var(--left); pointer-events: auto }
-.agent-mode { color: #bbb; background: black; border: 0; font: 700 var(--small) 'Space Mono', monospace; padding: .3em 0; cursor: pointer }
-.agent-mode:hover, .agent-mode:focus-visible { color: white }
 .markdown button.load-image { white-space: normal; overflow-wrap: anywhere; max-width: 100%; text-align: left }
 .context-options select { max-width: 52%; background: #111; color: inherit; font: inherit; border: 1px solid #444 }
 .sheet .context-options input[type=number] { max-width: 9em; text-align: right }

@@ -11,6 +11,8 @@ import { startSandbox } from './sandbox.ts'
 import { publicQuery, search, searchTool, testSearch, type SearchConfig } from './search.ts'
 import { fetchTool, publicUrl, webFetch } from './webfetch.ts'
 import { scrub, redact } from './redact.ts'
+import { Skills } from './skills.ts'
+import { skillTools, skillPage } from './skillTools.ts'
 
 function checkDisclosure(value: unknown, secrets: string[]) {
   if (typeof value === 'string') {
@@ -33,6 +35,7 @@ const groups = [
   {id:'execution', name:'Execution', specs:commandTools},
   {id:'search', name:'Web search', specs:[searchTool]},
   {id:'fetch', name:'Web fetch', specs:[fetchTool]},
+  {id:'skills', name:'Skills', specs:skillTools},
 ]
 type Config = Pick<BuiltinsView,'revision'|'scopes'|'profile'> & {
   enabled: Record<string,boolean>
@@ -77,6 +80,7 @@ export function registerSource(run: Run, item: {url:string;title?:string;publish
 }
 
 export class Builtins {
+  skills?: Skills
   private files: Files
   private registry: Registry
   private config: Config
@@ -85,8 +89,9 @@ export class Builtins {
   private runtime?: Awaited<ReturnType<typeof startSandbox>>
   private workspace = false
   ready: Promise<void>
-  constructor(files: Files, registry: Registry, home = userInfo().homedir) {
+  constructor(files: Files, registry: Registry, home = userInfo().homedir, currentSecrets:()=>string[]=()=>[]) {
     this.files = files
+    try { this.skills = new Skills(files,currentSecrets) } catch { /* skills fail closed; chat remains available */ }
     this.registry = registry
     this.config = files.read<Config>('builtins', {revision:crypto.randomUUID(), scopes:[],profile:'workspace',
       search:{primary:'exa',fallback:'tinyfish'},enabled:{},permissions:{}})
@@ -107,8 +112,10 @@ export class Builtins {
     this.refresh()
   }
   async close() {
-    await this.ready
-    await this.runtime?.close?.()
+    try {
+      await this.ready
+      await this.runtime?.close?.()
+    } finally { this.skills?.close() }
   }
   secrets() { return this.config.search.key ? [this.config.search.key] : [] }
   private refresh() {
@@ -118,7 +125,7 @@ export class Builtins {
       const id = 'native:' + group.id
       this.registry.detach(id)
       if (!group.enabled || (group.id === 'execution' && (!this.sandbox.available || !this.workspace || this.config.enabled.filesystem===false)) ||
-        (group.id === 'filesystem' && !this.workspace)) continue
+        (group.id === 'filesystem' && !this.workspace) || (group.id === 'skills' && !this.skills)) continue
       const specs = groups.find(g=>g.id===group.id)!.specs
       const entries = local.attach(id,group.name,specs,async () => {throw new PublicError('Missing policy check.')},'builtin')
       for (const [i,entry] of entries.entries()) {
@@ -135,6 +142,7 @@ export class Builtins {
       search:search.primary === 'tinyfish' && !search.tested ? 'Test a TinyFish key first' :
         search.primary + (search.fallback !== 'none' && (search.fallback === 'exa' || search.tested) ? ` · ${search.fallback} fallback` : ''),
       fetch:'Public webpages only',
+      skills:this.skills ? 'Approved skills and inactive drafts' : 'Unavailable. Check skill storage and restart Flo.',
     }
     return {revision,profile,scopes,workspace:'~/.flo/workspace/',sandbox:this.sandbox,
       search:{primary:search.primary,fallback:search.fallback,configured:!!search.key,tested:!!search.key && !!search.tested},
@@ -201,7 +209,7 @@ export class Builtins {
     this.config=next
     this.refresh()
   }
-  session(secrets:string[], provider:string, limit:number, priorLocal:boolean, paired=false) {
+  session(secrets:string[], provider:string, limit:number, priorLocal:boolean, paired=false, resultBytes=16384) {
     const commands = this.runtime?.run && !paired ? new Commands(secrets, this.runtime.run) : undefined
     const config = this.config
     let local = priorLocal
@@ -212,6 +220,7 @@ export class Builtins {
       if(paired) check(availableToPeer(tool))
       const external = tool.source==='mcp' || name==='web_search' || name==='web_fetch'
       if (external) {
+        local ||= !!run.localData
         check(!paired || !local,'External disclosure of workspace context requires a local session.')
         checkDisclosure(args,secrets)
         check(JSON.stringify(redact(args,secrets,tool.inputSchema))===JSON.stringify(args),
@@ -237,6 +246,36 @@ export class Builtins {
           dispatch.throwIfAborted()
           return {structuredContent:{id:registerSource(run,result,'web_fetch',secrets),...result}}
         }}
+      }
+      if (tool.serverId==='native:skills') {
+        const skills=this.skills
+        check(skills,'Skills are unavailable. Check skill storage and restart Flo.')
+        check(!paired || !remote,'Paired skill access requires loopback inference.')
+        if (name==='load_skill') {
+          checkDisclosure(args,secrets)
+          const item=skills.load(args.name as string,args.path as string|undefined,secrets)
+          const offset=(args.offset as number|undefined) ?? 0
+          check(Number.isSafeInteger(offset) && offset>=0 && offset<=item.text.length,'Invalid skill offset.')
+          return {onceOnly:remote || tool.permission==='ask',
+            policy:`Load approved skill ${item.name}: ${item.path}` +
+              (remote?`\nSend this operation’s result to ${new URL(provider).origin} for inference.`:''),
+            invoke:async (_,__,dispatch)=>{
+              dispatch.throwIfAborted()
+              const current=skills.load(args.name as string,args.path as string|undefined,secrets)
+              check(current.hash===item.hash && current.path===item.path,'Skill changed. Request it again.')
+              const page=skillPage(current,offset,resultBytes)
+              local=run.localData=true
+              ;(run.skillLoads ??= []).push({name:current.name,path:current.path,hash:current.hash})
+              return {structuredContent:page}
+            }}
+        }
+        check(name==='draft_skill' && !paired)
+        return {onceOnly:remote || tool.permission==='ask',policy:'Create an inactive skill draft for local review.',
+          invoke:async (_,__,dispatch)=>{
+            dispatch.throwIfAborted()
+            skills.draft(args,local || !!run.localData,secrets)
+            return {structuredContent:{status:'draft'}}
+          }}
       }
       local=run.localData=true
       checkDisclosure(args,secrets)
@@ -270,6 +309,6 @@ export class Builtins {
         if (tool.name==='web_fetch') publicUrl(String(args.url))
       }
     }
-    return {prepare,guidance,validateOutbound,finish:async()=>commands?.close()}
+    return {prepare,guidance,validateOutbound,skillStore:this.skills,finish:async()=>commands?.close()}
   }
 }

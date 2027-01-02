@@ -1,0 +1,33 @@
+.sheet .remote-tabs { flex-wrap: wrap; gap: .25em 1.5em }
+.skills { overflow-wrap: anywhere }
+.skills-heading, .skill-item-heading, .skill-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .5em 1em;
+}
+.skills-heading, .skill-item-heading { justify-content: space-between }
+.sheet .skills-heading h3 { margin: 0 }
+.skills > p, .skill-review > p { line-height: 1.5 }
+.skill-item { border-bottom: 1px solid #292929; padding: 1em 0 }
+.skill-item p { margin: .45em 0 }
+.skill-status { color: #aaa; font-size: .85em; text-transform: capitalize }
+.skill-actions { margin-top: .7em }
+.skills-error { color: #ffb6ad }
+.skill-review { margin-top: 1.5em; border-top: 1px solid #555; padding-top: 1em }
+.skill-file { margin: 1em 0 }
+.skill-file h4 { margin: 0 0 .5em }
+.skill-file pre {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: .8em;
+  border: 1px solid #444;
+  background: #111;
+  color: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .85em/1.5 monospace;
+}
+.sheet .skill-file label { justify-content: flex-start; gap: .6em; align-items: baseline }
+.skill-file input { flex: none }

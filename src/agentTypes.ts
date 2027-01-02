@@ -74,6 +74,7 @@ export type Checkpoint = {
   model:string; reason:string; text:string; before:Count; after:Count; usage?:Usage; localData:boolean
 }
 export type ContextView = {
+  skills?: {listed:string[]; loaded:string[]}
   count:Count; window?:number; source:string; hard?:number; threshold?:number; reserve:number; output?:number
   auto:boolean; recent:number; summary:number; tokenizer:boolean; reasoning?:boolean; cache?:boolean
   input?:number; maximum?:number; outputControlled?:boolean
@@ -82,6 +83,7 @@ export type ContextView = {
   attempts:Attempt[]; run:Totals; session:Totals
 }
 export type Run = {
+  skillLoads?: {name:string;path:string;hash:string}[]
   context?:ContextView
   localData?: boolean
   sources?: Source[]

@@ -7,6 +7,11 @@ an enabled scope. Overlapping scopes combine restrictively: `deny` blocks
 access, `read` blocks changes, and `ask` requires approval even when overlapping
 another grant. Disabled scopes do not contribute permissions.
 
+These built-ins cannot access Flo's private application state, including
+`<private-data-directory>/skills`, even if a broad scope is configured. Skill
+loading is a separate application capability and does not broaden filesystem
+access. See [Skills](SKILLS.md).
+
 | Tool | Arguments |
 | --- | --- |
 | `read_file` | `path`, optional `offset`, `limit`. UTF-8; offset is zero-based and the returned `startLine` is one-based. |

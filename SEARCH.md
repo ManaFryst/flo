@@ -2,6 +2,15 @@
 
 After workspace or MCP data enters context, each search, fetch and MCP invocation requires fresh approval even if set to Allow. Paired devices cannot authorize external disclosure of private context. A Markdown image shows its URL before a click loads it directly in the browser.
 
+Skill entries marked as containing private context are omitted from catalogs
+sent to off-loopback inference. Any successful skill load marks local data;
+listing private metadata does too, so both activate disclosure checks. Sending
+a skill load to an off-loopback provider requires fresh one-shot approval for
+that load, granted by a local user. Sent answers and quotes can remain in
+browser history and be sent again later; see [Skills](SKILLS.md). Host MCP
+processes have independent OS access and must be trusted separately from Flo's
+built-in filesystem and command sandbox policies.
+
 Flo's `web_search` tool accepts `query` and an optional integer `limit` (1–5,
 default 5). Requests with unsupported domain or freshness filters fail before
 dispatch. It sends a single public query, never a thread or conversation

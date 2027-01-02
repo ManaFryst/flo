@@ -126,7 +126,7 @@ function operationError(error: unknown, fallback: string): Error {
 export async function connectMcp(config: McpConfig, changed: () => void, closed: () => void): Promise<McpConnection> {
   validateConfig(config);
   const timeout = config.timeout * 1000;
-  const client = new Client({ name: 'Flo', version: '0.3.0' }, { enforceStrictCapabilities: true });
+  const client = new Client({ name: 'Flo', version: '0.5.0' }, { enforceStrictCapabilities: true });
   let http: StreamableHTTPClientTransport | undefined;
   let callTimeout = timeout;
   let transport: StreamableHTTPClientTransport | StdioClientTransport;

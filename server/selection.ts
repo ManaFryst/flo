@@ -34,7 +34,7 @@ export class Selection {
     },'builtin')
   }
   registry(tool:Registered,main:Registry) {return tool.serverId==='native:discovery'?this.discovery:main}
-  select(history:InputMessage[]) {
+  select(history:InputMessage[],hasSkills=false) {
     const available=this.available().filter(permitted)
     const requested=history.filter(m=>m.role==='user').slice(-2).map(m=>m.content).join(' ').toLowerCase()
     const used=new Set(history.slice(-12).flatMap(m=>m.tool_calls?.map(c=>c.function.name)??[]))
@@ -50,8 +50,10 @@ export class Selection {
     if(this.mode!=='none') for(const t of available) {
       const category=group(t)
       const matched=['mcp','other'].includes(category) && [...words(`${t.server} ${t.originalName} ${t.description}`)].some(w=>keywords.has(w))
-      const reason=this.mode==='all'?'all permitted':this.extra.has(t.name)?'activated':this.sticky.get(t.name)?'retained':
-        used.has(t.name)?'recently used':wanted[category]?`${category} task`:matched?'keyword match':''
+      const skillReason=t.serverId==='native:skills' ? (t.originalName==='load_skill'&&hasSkills?'approved skills':
+        t.originalName==='draft_skill'&&/\b(skill|skills)\b/.test(requested)&&/\b(create|draft|write|make|new|change|update|edit|modify)\b/.test(requested)?'skill authoring':''):''
+      const reason=this.mode==='all'?'all permitted':this.extra.has(t.name)?'activated':skillReason|| (t.serverId==='native:skills'?'':this.sticky.get(t.name)?'retained':
+        used.has(t.name)?'recently used':wanted[category]?`${category} task`:matched?'keyword match':'')
       if(!reason || (matched && reason==='keyword match' && tools.length>=18)) continue
       this.sticky.set(t.name,reason)
       reasons[t.name]=reason

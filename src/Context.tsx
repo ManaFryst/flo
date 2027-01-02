@@ -81,6 +81,10 @@ export function ContextDetails({view:v,compact}:{view:ContextView;compact?:()=>v
       <dt>Automatic</dt><dd>{v.auto?'On':'Off'}</dd>
       <dt>Tools</dt><dd>{v.mode} · {v.selected.length} selected / {v.available} permitted · {fmt(v.schemaBytes)} bytes</dd>
     </dl>
+    {v.skills && <details><summary>Skills · {v.skills.listed.length} listed / {v.skills.loaded.length} loaded</summary>
+      <dl><dt>Listed</dt><dd>{v.skills.listed.join(', ') || 'None'}</dd>
+        <dt>Loaded</dt><dd>{v.skills.loaded.join(', ') || 'None'}</dd></dl>
+    </details>}
     {compact && <button type="button" onClick={compact}>Compact now</button>}
     <details><summary>Estimated request breakdown</summary>
       <small>Approximate categories for the request, before its reply. Boundaries may overlap.</small>

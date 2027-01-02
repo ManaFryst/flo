@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, request } from 'node:http'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, readFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Files } from '../server/persistence.ts'
@@ -183,9 +183,10 @@ test('loopback listener remains reserved but rejects traffic until Serve removal
 test('no administrative forwarding, credential exposure, arbitrary provider selection or stale sessions',async t=>{
   const {send,pair,admin}=await gateway(t)
   const cookie=await pair()
-  for(const name of ['remote','discover','builtins','capabilities','admin','files','decision','stop']) {
+  for(const name of ['remote','discover','builtins','capabilities','admin','files','decision','stop','skills']) {
     assert.equal((await send('/api/'+name,{action:'save'},{cookie})).status,403)
   }
+  assert.equal((await send('/api/skills',null,{cookie})).status,403)
   await admin({action:'share',provider:{id:'p',name:'Fixture',url:'http://127.0.0.1:8000/v1',model:'sample',enabled:true,models:[]},key:'synthetic-only'})
   const result=await send('/api/providers',null,{cookie})
   assert.equal(result.status,200)
@@ -195,6 +196,87 @@ test('no administrative forwarding, credential exposure, arbitrary provider sele
   await admin({action:'revoke',id:peer.id})
   assert.equal((await send('/api/providers',null,{cookie})).status,401)
   await admin({action:'disable'})
+})
+
+test('paired skill calls enforce review, reject forged drafting and do not replay disabled content', {timeout:15000}, async t=>{
+  const {service,send,pair,admin}=await gateway(t)
+  const root=join(service.journal.files.directory,'skills')
+  const put=(name,text)=>{
+    mkdirSync(join(root,name),{recursive:true})
+    writeFileSync(join(root,name,'SKILL.md'),`---\nname: ${name}\ndescription: Synthetic skill\n---\n${text}\n`)
+  }
+  put('approved','APPROVED-SYNTHETIC-CONTENT')
+  put('pending','PENDING-SYNTHETIC-CONTENT')
+  put('changed','ORIGINAL-SYNTHETIC-CONTENT')
+  const local=createServer((req,res)=>service.handle(req,res)).listen(0,'127.0.0.1')
+  await once(local,'listening')
+  t.after(()=>{local.closeAllConnections();local.close()})
+  const origin=`http://127.0.0.1:${local.address().port}`
+  const api=async data=>{
+    const response=await fetch(origin+'/api/skills',{method:data?'POST':'GET',
+      headers:{origin,'sec-fetch-site':'same-origin','x-flo':'1','content-type':'application/json'},
+      body:data?JSON.stringify(data):undefined})
+    assert.equal(response.status,200,await response.clone().text())
+    return response.json()
+  }
+  let approved=(await api()).find(x=>x.name==='approved')
+  approved=(await api({action:'approve',name:approved.name,hash:approved.hash,status:approved.status})).find(x=>x.name==='approved')
+  const original=(await api()).find(x=>x.name==='changed')
+  await api({action:'approve',name:original.name,hash:original.hash,status:original.status})
+  put('changed','ALTERED-SYNTHETIC-CONTENT')
+  const cookie=await pair()
+  const requests=[]
+  let calls=[]
+  const provider=createServer(async(req,res)=>{
+    const chunks=[]
+    for await(const chunk of req) chunks.push(chunk)
+    const body=JSON.parse(Buffer.concat(chunks))
+    requests.push(body)
+    const selected=calls
+    calls=[]
+    const message=selected.length?{tool_calls:selected.map((call,i)=>({
+      id:`fixture-${i}`,type:'function',function:{name:call.name,arguments:JSON.stringify(call.args)},
+    }))}:{role:'assistant',content:'Fixture answer'}
+    res.end(JSON.stringify({choices:[{message,finish_reason:selected.length?'tool_calls':'stop'}]}))
+  }).listen(0,'127.0.0.1')
+  await once(provider,'listening')
+  t.after(()=>{provider.closeAllConnections();provider.close()})
+  await admin({action:'share',provider:{id:'p',name:'Fixture',url:`http://127.0.0.1:${provider.address().port}/v1`,
+    model:'m',enabled:true,models:[]},key:''})
+  const run=async(history=[{role:'user',content:'Use the skill'}])=>{
+    const id=crypto.randomUUID()
+    const response=await send('/api/run',{id,providerId:'p',model:{id:'m'},thread:'skills',mode:'auto',
+      generation:{stream:false},prompt:'',history},{cookie})
+    assert.equal(response.status,200,response.text)
+    return {id,final:JSON.parse(response.text.trim().split('\n').at(-1))}
+  }
+  calls=[{name:'load_skill',args:{name:'approved'}},{name:'load_skill',args:{name:'pending'}},
+    {name:'draft_skill',args:{name:'forged',description:'Synthetic',instructions:'Must not be saved'}}]
+  const first=await run()
+  const offered=requests[0].tools.map(x=>x.function.name)
+  assert.ok(offered.includes('load_skill'))
+  assert.ok(!offered.includes('draft_skill'))
+  const traces=first.final.run.steps.flatMap(step=>step.traces)
+  assert.equal(traces[0].status,'completed')
+  assert.equal(traces[1].status,'denied')
+  assert.equal(traces[2].status,'denied')
+  assert.match(JSON.stringify(requests[1].messages),/APPROVED-SYNTHETIC-CONTENT/)
+  assert.doesNotMatch(JSON.stringify(requests[1].messages),/PENDING-SYNTHETIC-CONTENT/)
+  assert.ok(!(await api()).some(x=>x.name==='forged'))
+  const permission=service.capabilities.registry.entries.get('load_skill').permission
+  await api({action:'disable',name:approved.name,hash:approved.hash,status:approved.status})
+  const before=requests.length
+  calls=[{name:'load_skill',args:{name:'approved'}}]
+  const second=await run([{role:'user',content:'Use the skill'},
+    {role:'assistant',runId:first.id,content:'Fixture answer'},{role:'user',content:'Try again'}])
+  assert.equal(second.final.run.steps.flatMap(step=>step.traces)[0].status,'denied')
+  assert.doesNotMatch(JSON.stringify(requests.slice(before)),/APPROVED-SYNTHETIC-CONTENT/)
+  assert.equal(service.capabilities.registry.entries.get('load_skill').permission,permission)
+  calls=[{name:'load_skill',args:{name:'changed'}}]
+  const changed=await run()
+  assert.equal(changed.final.run.steps.flatMap(step=>step.traces)[0].status,'denied')
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages),/ALTERED-SYNTHETIC-CONTENT/)
+  assert.equal(service.capabilities.registry.entries.get('load_skill').permission,permission)
 })
 test('older remote settings preserve paired sessions, provider shares and host policy',t=>{
   const {a,net,files}=fixture(t)

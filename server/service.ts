@@ -55,12 +55,19 @@ export class Service {
   active?: Promise<void>
   builtins: Builtins
   changing = false
+  private files: Files
   constructor(files = new Files(), home?: string) {
+    this.files = files
     this.media=new MediaStore(join(files.directory,'media'))
     this.mediaPolicy=new MediaPolicy(files)
     this.capabilities = new Capabilities(files)
     this.journal = new Journal(files)
-    this.builtins = new Builtins(files,this.capabilities.registry,home)
+    this.builtins = new Builtins(files,this.capabilities.registry,home,()=>this.currentSecrets())
+  }
+  private currentSecrets() {
+    const shared=this.files.read<{shares?:{key?:string}[]}>('remote',{})
+    return [...this.capabilities.secrets(),...(this.builtins?.secrets() ?? []),
+      ...(shared.shares ?? []).map(item=>item.key ?? '')].filter(Boolean)
   }
   async close() {
     this.current?.cancel()
@@ -107,10 +114,28 @@ export class Service {
         return reply(await this.remote.admin(req.method==='POST'?await body(req,256000):undefined))
       }
       if (req.method === 'GET' && req.url === '/api/builtins') return reply(this.builtins.view())
+      if (req.method === 'GET' && req.url === '/api/skills') {
+        check(this.builtins.skills,'Skills are unavailable. Check skill storage and restart Flo.')
+        return reply(this.builtins.skills.list())
+      }
       if (req.method === 'GET' && req.url === '/api/capabilities') return reply(this.capabilities.view())
       check(req.method === 'POST')
       const data = await body(req)
       switch (req.url) {
+        case '/api/skills': {
+          const skills=this.builtins.skills
+          check(skills,'Skills are unavailable. Check skill storage and restart Flo.')
+          if (data.action==='view') return reply(skills.view(data))
+          check(['approve','reject','disable','delete'].includes(data.action))
+          check(!this.changing, 'Another configuration change is in progress.')
+          this.changing = true
+          try {
+            this.current?.cancel()
+            await this.active
+            skills.change(data)
+            return reply(skills.list())
+          } finally { this.changing = false }
+          }
         case '/api/media-models':
           this.mediaPolicy.configure(normalizeUrl(data.url),data.providerId,data.modes)
           return reply({})
@@ -210,12 +235,12 @@ export class Service {
     }
     check(history.length && Buffer.byteLength(JSON.stringify(history)) <= 4_000_000, 'Empty or oversized conversation. Start a new chat.')
     res.setHeader('Content-Type', 'application/x-ndjson')
-    const secrets = [dest.key, ...this.capabilities.secrets(), ...this.builtins.secrets()].filter(Boolean)
+    const secrets = [dest.key, ...this.currentSecrets()].filter(Boolean)
     this.owner=peer?.token
     const agent = this.current = new Agent({
       id, provider, model: model.id, history, prompt, useTools: allowed,
       registry: this.capabilities.registry, limits: this.capabilities.state.limits,
-      secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer),
+      secrets, ...this.builtins.session(secrets,dest.url,this.capabilities.state.limits.toolSeconds,priorLocal,!!peer,this.capabilities.state.limits.resultBytes),
       authorize:peer?.verify,
       context:{files:this.journal.files,scope,thread:digest([data.thread,peer?.token]),dest,model,generation,
         resolveMedia:async hash=>{

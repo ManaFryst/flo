@@ -193,7 +193,7 @@ async function searchExa(query: string, limit: number, signal: AbortSignal) {
       maxRetries: 0,
     },
   })
-  const client = new Client({ name: 'Flo', version: '0.3.0' })
+  const client = new Client({ name: 'Flo', version: '0.5.0' })
   try {
     await client.connect(transport, { timeout: timeoutMs })
     const listing = await client.request({ method: 'tools/list' }, ListToolsResultSchema, { signal, timeout: timeoutMs })

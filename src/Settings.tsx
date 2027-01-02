@@ -6,6 +6,7 @@ import { credentials } from './storage'
 import { WebSearchSettings } from './Builtins'
 import { RemoteAdmin, RemoteSettings, remoteMode } from './Remote'
 import { ContextPreferences } from './Context'
+import { Skills } from './Skills'
 
 export type Preferences = { settings: Settings; update: (next: Settings) => void }
 
@@ -156,7 +157,7 @@ function ProviderEditor({ initial, close, settings, update }: EditorProps) {
 
 export function SettingsView({ settings, update }: Preferences) {
   const [editor, edit] = useState<Provider>()
-  const [tab, selectTab] = useState<'general' | 'remote' | 'context'>('general')
+  const [tab, selectTab] = useState<'general' | 'remote' | 'context' | 'skills'>('general')
   const active = selectedProvider(settings)
   const sheet = useRef<HTMLDivElement>(null)
   useEffect(() => { if (sheet.current) sheet.current.scrollTop = 0 }, [editor, tab])
@@ -169,9 +170,11 @@ export function SettingsView({ settings, update }: Preferences) {
       <div className="remote-tabs" role="group" aria-label="Settings sections">
         <button aria-pressed={tab === 'general'} onClick={() => selectTab('general')}>General</button>
         <button aria-pressed={tab === 'context'} onClick={() => selectTab('context')}>Context</button>
+        <button aria-pressed={tab === 'skills'} onClick={() => selectTab('skills')}>Skills</button>
         <button aria-pressed={tab === 'remote'} onClick={() => selectTab('remote')}>Remote</button>
       </div>
       {tab === 'context' ? <ContextPreferences key={active?.model} provider={active} settings={settings} update={update}/> :
+      tab === 'skills' ? <Skills/> :
       tab === 'remote' ? <RemoteAdmin providers={settings.providers}/> : <>
         <section>
           <h3>Providers</h3>

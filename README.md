@@ -1,4 +1,4 @@
-# Flo v0.4.3
+# Flo v0.5.0 · Skills
 
 Flo is a single-user, local-first personal agent harness. A loopback Node service hosts the React interface, calls OpenAI-compatible providers and manages MCP tools. The endpoints you select can receive conversation content, tool definitions, arguments and results. Use trusted providers and servers.
 
@@ -6,13 +6,17 @@ Flo is a single-user, local-first personal agent harness. A loopback Node servic
 
 **Settings → Context** controls token budgets, measurement, tool selection and foreground compaction for the selected model. Click the context count in chat to inspect requests and usage or choose **Compact now**. See [context management](CONTEXT.md) for limits, data retention and compatibility.
 
+**Skills** are approved guidance files managed locally in **Settings → Skills**. Skills require Linux `/proc` storage support; if unavailable, Skills are disabled while ordinary chat remains available. The model sees a bounded catalog of approved names and descriptions and can load a skill when relevant. Skill text is untrusted guidance: it grants no permissions and cannot change tool policy. See [skill format, review and privacy boundaries](SKILLS.md).
+
 **Media input:** refresh models in provider settings, then attach images or a short video in any conversation. See [formats, private storage and sharing](MEDIA.md).
 
-## Upgrading to v0.4.3
+## Upgrading to v0.5.0
 
 Every conversation uses the same agent. Existing threads, tool permissions, provider shares and paired sessions carry over. **Review Capabilities and paired devices before continuing older chats.** All conversations can use enabled tools under the current permissions, approvals and folder scopes. This includes workspace changes from paired devices. Disable tools or restrict scopes on the host to limit access.
 
 Restart Flo and reload open tabs after upgrading. At startup Flo builds the [command quota helper](SANDBOX.md) in private storage. Offline commands require unprivileged FUSE, a C compiler and libfuse3 development files. A failed build or self-test disables commands until restart.
+
+The Skills feature and its drafting/loading tools are available after upgrade; no skill content ships with Flo, so **Settings → Skills** starts empty. To add one, ask Flo to draft it, then open **Settings → Skills**, refresh, review and acknowledge every file, and approve. Approval is bound automatically to the reviewed content. The Run inspector lists skill metadata included in context and skill files loaded for that run. Existing browser conversations and answers remain in place. See [skill storage, limits and privacy](SKILLS.md).
 
 ## Architecture
 
@@ -23,6 +27,7 @@ The React interface sends requests to the local Node service and consumes newlin
 | `src/useChat.ts`, `src/Execution.tsx` | Conversation state, approvals, traces and inspector |
 | `server/service.ts`, `server/agent.ts` | Request boundaries, context, cancellation and execution limits |
 | `server/context.ts`, `server/measurement.ts`, `server/selection.ts` | Prompt projection, accounting, checkpoints and tool selection |
+| `server/skills.ts`, `src/Skills.tsx` | Local skill catalog, approval and read-only loading |
 | `server/remote.ts`, `server/remoteAccess.ts`, `server/tailnet.ts` | Private Serve gateway, device pairing, shared models and live identity checks |
 | `src/provider.ts` | OpenAI-compatible discovery, streaming and native function calls |
 | `server/registry.ts`, `server/capabilities.ts` | Tool identities, schema validation, permissions and server configuration |
@@ -69,6 +74,8 @@ The Node service replaces the development relay. `VITE_LOCAL_LLM_PORT` is unused
 On Linux, Flo creates `~/.flo/workspace/` under the OS account's home, with private directories (0700). It leaves existing content in place. Use distribution Python 3.10+ at `/usr/bin/python3` and ripgrep at `/usr/bin/rg`. Filesystem startup checks fail closed if the location or helper is unsuitable. `FLO_DATA_DIR` changes private application storage only.
 
 **Capabilities → Built-in tools** controls each group and tool. Filesystem and execution default to Allow inside the workspace with loopback inference. This includes file deletion. Use a dedicated workspace with backups. Data from web pages, tool results and project files can contain misleading instructions. A permitted command can do anything allowed by its snapshot, independent of individual editor tool settings. Use scope restrictions or disable execution for narrower access.
+
+Configured host MCP servers run as independent processes and may have OS access beyond Flo's built-in filesystem scopes and command sandbox. Trust their code and configuration; do not give them access to Flo's private application data or skills. Skill text and commands are never executed by the skill system.
 
 **Filesystem scopes** accepts existing paths. Full, Read only, Ask and Deny combine restrictively. A disabled rule is ignored, so use Deny to exclude a child from an allowed parent. Changes cancel active runs and outstanding approvals. Operations outside configured paths are denied. Scope and tool settings are never writable through a native tool.
 
@@ -130,3 +137,6 @@ The workspace workflow was exercised with an already-running local model, a disp
 Run `node --test tests/{builtins,filesystem,sandbox,search,webfetch,citations}.test.mjs` for focused checks. Review skips on hosts without the Linux sandbox. Optional `python tests/preview.py` requires Playwright Python, Chromium and a running Flo service on port 5173.
 
 `npm test` runs Node tests with disposable local MCP and inference fixtures. `npm run build` checks `src/` and `server/` before bundling. Large on-demand Markdown and Mermaid chunks can produce build warnings.
+
+For isolated desktop and mobile Skills acceptance using `tests/skills.py`, see
+the [Skills browser acceptance procedure](development.md#skills-browser-acceptance).

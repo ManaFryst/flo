@@ -11,6 +11,11 @@ the default profile to workspace access requires fresh approval and cannot
 override a read-only scope. Status, output and cancellation handles belong
 to one run. Paired devices cannot use command tools.
 
+Built-in filesystem access and command snapshots cannot access Flo's private
+application state, including `<private-data-directory>/skills`, even when
+workspace scopes are broad. Skill loading is separate from the command sandbox
+and grants no command or filesystem permissions. See [Skills](SKILLS.md).
+
 ## Setup
 
 - Use the native, standalone **Codex CLI 0.179.0** for Linux. Flo supports the

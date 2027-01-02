@@ -19,7 +19,8 @@ export type Registered = ToolView & {
 }
 export type Grant = Pick<ToolView, 'permission' | 'enabled'> & { version: string }
 export function availableToPeer(tool: Registered) {
-  return tool.source === 'builtin' && ['native:filesystem','native:search','native:fetch'].includes(tool.serverId)
+  return tool.source === 'builtin' && (['native:filesystem','native:search','native:fetch'].includes(tool.serverId) ||
+    tool.serverId === 'native:skills' && tool.originalName === 'load_skill')
 }
 export function canonical(value: unknown): string {
   return JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)

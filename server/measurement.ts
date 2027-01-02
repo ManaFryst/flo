@@ -111,23 +111,27 @@ export class Meter {
     const added=same?generic({messages:body.messages.slice(anchor.length)})-4:size
     return {tokens:(same?anchor.tokens:0)+Math.ceil(added*Math.max(1,anchor.ratio)),generic:size,source:'calibrated'}
   }
-  async measure(body:any,signal:AbortSignal):Promise<Count> {
+  async measure(body:any,signal:AbortSignal,beforeSend?:()=>void):Promise<Count> {
     const fallback=this.fallback(body)
     if(!this.template || this.mode==='estimate' || body.messages.some((m:any)=>m.media)) return fallback
     const id=digest(body)
+    let validationError:unknown
+    const validate=()=>{try {beforeSend?.()} catch(error) {validationError=error;throw error}}
     try {
       let local=this.memo.get(id)
       if(!local) {
         const deadline=AbortSignal.any([signal,AbortSignal.timeout(1800)])
+        validate()
         const rendered=await this.diagnostic('/apply-template',deadline,body)
         if(typeof rendered.prompt!=='string'||!rendered.prompt) return fallback
+        validate()
         const data=await this.diagnostic('/tokenize',deadline,{content:rendered.prompt,parse_special:true})
         if(!Array.isArray(data.tokens)||!data.tokens.length||!data.tokens.every(Number.isSafeInteger)) return fallback
         local=data.tokens.length as number
         this.memo.set(id,local)
       }
       return {...fallback,local,tokens:local,source:'local estimate'}
-    } catch {signal.throwIfAborted();return fallback}
+    } catch {if(validationError) throw validationError;signal.throwIfAborted();return fallback}
   }
   observe(body:any,input:number) {
     if(!input) return

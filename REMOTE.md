@@ -38,6 +38,13 @@ Approval follows the stable node ID within the stable tailnet across renames, ad
 
 Paired sessions can use host-enabled web tools and primary workspace tools with loopback inference. Existing restrictive policies still apply. Protected paths, extra scopes, scope expansions, disclosure of workspace context through web tools, external MCP, command execution and persistent permission changes require local use. One-shot approvals can be allowed or denied on the device. See [filesystem](FILESYSTEM.md), [search](SEARCH.md) and [command restrictions](SANDBOX.md).
 
+Paired devices may load eligible approved skills as context only with loopback
+inference. They cannot create drafts or approve, reject, disable, delete or
+otherwise manage skills. Private catalog entries are omitted from off-loopback
+inference. Disclosure approval for sending loaded skill content applies only
+with off-loopback inference, and only a local user can grant it. Sent answers
+and quotes remain in browser history. See [Skills](SKILLS.md).
+
 ## Acceptance
 
 Run `node --test tests/{tailnet,remote,command-results}.test.mjs`. Synthetic CLI and gateway fixtures do not validate the installed daemon's live proxy behavior. Before relying on a deployment, verify the actual HTTPS mapping, pairing, streaming, physical keyboard resizing, disconnects and revocation with an explicitly approved device. Recheck proxy behavior before supporting another version.
